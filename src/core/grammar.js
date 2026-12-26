@@ -108,6 +108,30 @@ function best(t, i, depth = 3, memo = new Map()) {
   return win;
 }
 
+// The same thing said the other way about: a clause as found, made into the plain one it stands for.
+const thing = (head, mods = []) => ({ head, mods, place: null, more: 1 });
+const VERBS = new Set(['HOLD', 'LETGO', 'SOUND', 'COME', 'GO', 'FOOD']);
+const being = (n, neg) => ({ p: n.head, neg, more: n.more, obj: null, ...(n.mods.length ? { is: { ...n, place: null } } : {}) });
+function settle(c) {
+  const one = c.subj.length === 1 ? c.subj[0] : null, [a, b] = c.preds;
+  // "stranger, me": it is I who am the stranger
+  if (one && c.preds.length === 1 && PRON.has(a.p) && !PRON.has(one.head) && !a.obj) return [{ subj: [thing(a.p)], preds: [being(one, a.neg)] }];
+  // "I, no, your kin" and "your kin, not I"
+  if (one && c.preds.length === 2 && PRON.has(one.head)) {
+    if (a.neg && PRON.has(a.p) && b.p === 'KIN' && !b.neg) return [{ subj: [one], preds: [{ ...b, neg: true }] }];
+    if (a.p === 'KIN' && !a.neg && b.neg && PRON.has(b.p)) return [{ subj: [thing(b.p)], preds: [{ ...a, neg: true }] }];
+  }
+  // "you sound kin": to them, not as them
+  if (b && VERBS.has(a.p) && !a.obj && !a.neg && b.p === 'KIN' && !b.neg && !b.is) return settle({ ...c, preds: [{ ...a, obj: thing('KIN') }, ...c.preds.slice(2)] });
+  // "I above, small kin below" is two things said; "your small kin below" is one, about the small one
+  const low = c.preds.findIndex(q => q.is?.head === 'KIN' && q.is.place === 'BELOW' && !q.neg);
+  if (low >= 0) {
+    const rest = c.preds.filter((_, i) => i !== low), below = { subj: [{ ...c.preds[low].is, place: null }], preds: [{ p: 'BELOW', neg: false, more: 1, obj: null }] };
+    return rest.length ? [{ ...c, preds: rest }, below] : [below];
+  }
+  return [c];
+}
+
 // Who or what a phrase points at, given who is singing.
 export function refer(np, speaker = 'station') {
   const has = w => np.mods.includes(w) || np.head === w, other = speaker === 'station' ? 'deep' : 'station';
@@ -142,10 +166,10 @@ export function parse(sentence, speaker = 'station') {
   const p = best(t, 0);
   if (!p) return m;
   m.ok = true;
-  m.clauses = p.list.map(c => ({
+  m.clauses = p.list;
+  m.clauses = m.clauses.flatMap(settle).map(c => ({ ...c,
     subj: c.subj.map(n => ({ ...n, ref: refer(n, speaker) })),
-    preds: c.preds.map(q => ({ ...q, obj: q.obj && { ...q.obj, ref: refer(q.obj, speaker) }, is: q.is && { ...q.is, ref: refer(q.is, speaker) } })),
-  }));
+    preds: c.preds.map(q => ({ ...q, obj: q.obj && { ...q.obj, ref: refer(q.obj, speaker) }, is: q.is && { ...q.is, ref: refer(q.is, speaker) } })) }));
   if (m.trailing && m.particle === 'NO') {
     for (const c of m.clauses) for (const q of c.preds) q.neg = !q.neg;
     if (m.clauses.some(c => c.preds.length)) m.particle = null; else { m.clauses[0].denied = true; m.particle = null; }
@@ -180,6 +204,15 @@ export function says(m, { who, p, neg = false, tense, obj }) {
 // "I, no kin", "no kin, I" and "no: I, small kin" all deny it.
 export const deniesKin = m => says(m, { who: 'station', p: 'KIN', neg: true })
   || (m.particle === 'NO' && !m.open && m.clauses.some(c => c.subj.some(x => x.ref === 'station') && (c.preds.some(q => q.p === 'KIN' && !q.neg) || (!c.preds.length && c.subj.some(x => x.head === 'KIN')))));
+// The same, however it is put: "I, stranger", "no small kin above", "I, no small kin", "no kin, I".
+// Not "you, no kin", which is about the singer, nor "no" to something else that happens to have a kin in it.
+export function denies(m) {
+  if (!m.ok || m.open) return false;
+  if (deniesKin(m) || says(m, { who: 'station', p: 'STRANGER' })) return true;
+  const w = m.words, i = w.indexOf('NO');
+  if (i < 0 || !w.includes('KIN') || !w.every(x => ['NO', 'ME', 'SMALL', 'KIN', 'ABOVE', 'HARD'].includes(x))) return false;
+  return w.filter(x => x === 'NO').length % 2 === 1 && (w.includes('ME') || w.includes('SMALL') || w.join(' ') === 'NO KIN' || w.join(' ') === 'KIN NO');
+}
 // The describing words used of a thing count as said of it: "SMALL KIN SOUND" says small.
 export const uses = (m, w) => m.words.includes(w);
 

@@ -5,7 +5,7 @@ import { validSentence, parse, line, sing, key } from './grammar.js';
 import { BEATS, PAGES, ENDINGS } from './script.js';
 import { newWorld, newMind, respond, notice, learn, complete } from './mind.js';
 
-export const VERSION = 2;
+export const VERSION = 3;
 const HISTORY = 500, GLOSS = 80;
 const ITEMS = ['lamp', 'herring', 'bell'];
 const copy = x => JSON.parse(JSON.stringify(x));
@@ -25,7 +25,7 @@ const fresh = seed => ({
 function sound(s) {
   const obj = x => x && typeof x === 'object' && !Array.isArray(x);
   return obj(s) && s.version === VERSION && Number.isInteger(s.beat) && s.beat >= 0 && s.beat < BEATS.length && Number.isInteger(s.step) && s.step >= 0 && s.step <= BEATS[s.beat].steps.length
-    && obj(s.world) && obj(s.world.past) && obj(s.world.soon) && obj(s.mind) && Array.isArray(s.mind.vocab) && obj(s.scene) && obj(s.echoes) && obj(s.shapes) && obj(s.prompt) && obj(s.hints) && obj(s.quotes)
+    && obj(s.world) && obj(s.world.past) && obj(s.world.soon) && obj(s.mind) && Array.isArray(s.mind.vocab) && Array.isArray(s.mind.strays) && obj(s.scene) && obj(s.echoes) && obj(s.shapes) && obj(s.prompt) && obj(s.hints) && obj(s.quotes)
     && [s.order, s.history, s.log, s.items, s.wires].every(Array.isArray) && s.order.every(id => Object.hasOwn(WORDS, id) && obj(s.shapes[id])) && (s.ending === null || obj(s.ending));
 }
 
@@ -43,7 +43,8 @@ export function createGame(save, { seed = 1907 } = {}) {
   };
   const beat = () => BEATS[st.beat];
   const step = () => beat().steps[st.step];
-  const ctx = sem => ({ w: st.world, m: st.mind, tag: st.tag, choices: st.choices, sem, sung: x => !!st.shapes[x]?.sung });
+  // in an ending, what was sung to bring it about can still be asked after
+  const ctx = (sem = st.ending?.said && parse(st.ending.said, 'station')) => ({ w: st.world, m: st.mind, tag: st.tag, choices: st.choices, sem, sung: x => !!st.shapes[x]?.sung });
   const deciding = () => !st.ending && st.prompt.kind !== 'advance';
 
   const lastly = () => (st.ending && !st.ending.done && st.ending.last ? ENDINGS[st.ending.id].steps[st.endStep].last : null); // one more thing to say
@@ -143,7 +144,7 @@ export function createGame(save, { seed = 1907 } = {}) {
 
   function enter() {
     const b = beat();
-    if (b.night !== st.night) { st.night = st.world.night = b.night; st.minutes = 0; st.world.shoal = st.world.holding = false; st.mind.pending = null; st.mind.promised = []; }
+    if (b.night !== st.night) { st.night = st.world.night = b.night; st.minutes = 0; st.world.shoal = st.world.holding = false; st.mind.pending = null; st.mind.promised = []; st.mind.strays = []; }
     st.entered = true; st.title = b.title; st.tag = null;
     if (!st.world.shoal && st.echoes.shoal) delete st.echoes.shoal;
     const c = b.steps.find(x => x.clock);
@@ -172,7 +173,7 @@ export function createGame(save, { seed = 1907 } = {}) {
     }
   }
 
-  function end(id) { st.ending = { id, done: false }; st.endStep = 0; st.mind.asked = null; st.turn = null; st.prompt = { kind: 'advance' }; advanceEnding(); }
+  function end(id, said = null) { st.ending = { id, done: false, said: copy(said) }; st.endStep = 0; st.mind.asked = null; st.turn = null; st.prompt = { kind: 'advance' }; advanceEnding(); }
   function advanceEnding() {
     if (st.ending.done) return;
     const e = ENDINGS[st.ending.id];
@@ -209,7 +210,10 @@ export function createGame(save, { seed = 1907 } = {}) {
       text('narration', VISIT[(w.visits = (w.visits || 0) + 1) % VISIT.length]);
       if (st.echoes.singer) echo({ singer: { depth: was } });
     }
-    if (e.still) text('narration', STILL[Math.min(e.still, STILL.length) - 1]);
+    if (e.soft) w.soft = true;
+    if (e.look) { echo({ singer: { depth: .04, x: .48 } }); scene({ surfaced: 1 }); text('narration', LOOK); scene({ surfaced: 0 }); echo({ singer: { depth: .16, x: .5 } }); }
+    if (e.still === 'under' && st.echoes.singer) echo({ singer: { depth: .06, x: .5 } });
+    if (e.still) { const seen = (w.stills ??= {}), k = seen[e.still] || 0; seen[e.still] = k + 1; text('narration', STILL[e.still][k % STILL[e.still].length]); }
     if (e.call) text('narration', CALL[(w.calls = (w.calls || 0) + 1) % CALL.length]);
   }
   // some things are noticed before it answers, and some after
@@ -233,7 +237,9 @@ export function createGame(save, { seed = 1907 } = {}) {
     const l = lastly();
     if (l) {
       song('you', { words: [...sentence.words], register: sentence.register, open: sentence.open });
-      for (const t of l.reply(parse(sentence, 'station'))) song('deep', line(t));
+      const r = l.reply(parse(sentence, 'station'));
+      if (r.to) return end(r.to, sentence); // it was told one thing, and now it has been told another
+      playAll(r);
       st.ending.last = false; st.endStep++;
       return prompt({ kind: 'advance' });
     }
@@ -250,7 +256,7 @@ export function createGame(save, { seed = 1907 } = {}) {
     const tag = sem.ok && d.accept(sem, ctx(sem));
     if (tag) {
       learn(st.mind, sentence.words);
-      if (d.final) return end(tag);
+      if (d.final) return end(tag, sentence);
       st.tag = st.choices[beat().id] = tag;
       if (d.keep) st.quotes[d.keep] = copy(sentence);
       shut();
@@ -396,11 +402,16 @@ const VISIT = [
   'The large mark goes to the bottom, to the small one, and comes back, before the paper has moved a hand\'s breadth.',
   'The large mark goes down beside the small one, and you watch the two of them until the paper needs feeding. Then it is back.',
 ];
-const STILL = [
-  'On the sounder the large mark, which is never quite still, is quite still.',
-  'The pen lifts, and is a long time coming down again.',
-  'It does not say no this time. It does not say anything else, either.',
-];
+const LOOK = 'The back comes up beside the landing, and rolls, and there is an eye. It looks at your lit window for some time. You cannot tell whether it sees anybody in it.';
+const STILL = {
+  hush: ['On the sounder the large mark, which is never quite still, is quite still.', 'Nothing moves on the sounder. The pen waits with it.'],
+  lift: ['The pen lifts, and is a long time coming down again.', 'The pen goes to draw something, and does not, and then does.'],
+  blank: ['The paper runs on, blank. It has heard you.', 'You get a yard of paper back with nothing on it. The mark has not gone anywhere.', 'Nothing. It stays where it can hear you.'],
+  under: ['It comes right up under the boards, until you could tap on the floor and touch it.', 'It is so close under the floor that the sounder gives up, and draws one thick line for the two of you.'],
+  leg: ['There is a long slow scrape along the iron. It has laid its side against the leg of the station, and left it there.', 'It leans on the station. You feel it in the chair.'],
+  round: ['The large mark goes once round the legs, and comes back to where it was.', 'It goes round the legs again, all four, close to.'],
+  two: ['It is at the bottom, beside the small mark. Nothing is drawn. You sit with the two of them until the paper wants feeding.', 'It has gone down to the small mark. You watch them both, and after a time you find you have turned your lamp down.'],
+};
 const CALL = [
   'It turns away from you to draw that, and waits, and draws nothing else.',
   'It has turned right away from the station to sing that, and it is a good deal louder than it ever is with you. Then it listens. Nothing out there answers.',

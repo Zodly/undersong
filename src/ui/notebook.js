@@ -24,16 +24,18 @@ export function createNotebook(root, cb = {}) {
   let shapes = [], history = [], pages = [], wires = [], gloss = {}, sort = 'heard', reduced = false;
   let tab = 'shapes', isOpen = false, only = null, night = null, pageNo = 0, returnTo = null, hidden = new Set(), turning = null, hearing = null;
   const slips = { tray: new Map(), book: new Map() };
+  const narrow = matchMedia('(max-width: 1180px)');   // the same width as in style.css: there the page grows and the window scrolls
+  let size = { w: 112, h: 62, tab: 27, cols: 4 };
 
   // ------------------------------------------------------------ the page on the desk
-  const list = h('ul', { class: 'slips' }), empty = h('p', { class: 'nb-empty' }, 'Nothing in the notebook yet. When something is on the paper, tear a shape off and it will be kept here.');
+  let page; const list = h('ul', { class: 'slips' }), empty = h('p', { class: 'nb-empty' }, 'Nothing in the notebook yet. When something is on the paper, tear a shape off and it will be kept here.');
   const sorter = () => h('label', { class: 'nb-sort' }, h('span', {}, 'Sort'), h('select', { onchange: e => { sort = e.target.value; root.querySelectorAll('select').forEach(sync); book.querySelectorAll('.nb-sort select').forEach(sync); layout(); } }, SORTS.map(([v, t]) => h('option', { value: v }, t))));
   const sync = s => { s.value = sort; };
   const tray = h('section', { class: 'notebook', 'aria-label': 'Notebook' },
     h('header', { class: 'nb-head' }, h('h2', { class: 'sr' }, 'Notebook'), sorter(),
       h('div', { class: 'nb-tabs' }, TABS.slice(1).map(([k, t]) => h('button', { type: 'button', class: `nb-tab tab-${k}`, onclick: e => open(k, { from: e.currentTarget }) }, t)),
         h('button', { type: 'button', class: 'nb-tab tab-open', 'aria-label': 'Open the notebook', title: 'Open the notebook (N)', onclick: e => open('shapes', { from: e.currentTarget }) }, 'Notebook'))),
-    h('div', { class: 'nb-page' }, empty, list));
+    page = h('div', { class: 'nb-page' }, empty, list));
   root.append(tray);
 
   // ------------------------------------------------------------ the whole book
@@ -47,6 +49,9 @@ export function createNotebook(root, cb = {}) {
   overlay.append(book);
   function trap(e) {
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    if (handed && (e.key === ' ' || e.key === 'Enter' || e.key.toLowerCase() === 'c') && !e.target.closest('button,input')) { // a page put in the hand is read to its end, then put down, with the key that goes on everywhere else
+      e.preventDefault(); if (e.repeat) return; const more = body.scrollHeight - body.clientHeight - body.scrollTop; if (more > 12) body.scrollBy({ top: body.clientHeight - 60, behavior: reduced ? 'auto' : 'smooth' }); else close(); return;
+    }
     if (e.key !== 'Tab') return;
     const f = [...book.querySelectorAll('button,input,select,textarea,[tabindex="0"]')].filter(x => x.tabIndex >= 0 && x.offsetParent); if (!f.length) return;
     if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
@@ -63,7 +68,7 @@ export function createNotebook(root, cb = {}) {
   }
   const songsWith = id => history.filter(e => e.sentence.words.includes(id)).length;
   function slip(id, big) {
-    const w = big ? 166 : 112, ht = big ? 96 : 62, tab = big ? 34 : 27, c = h('canvas', { 'aria-hidden': 'true' });
+    const c = h('canvas', { 'aria-hidden': 'true' });
     const use = h('button', { type: 'button', class: 'slip-use', onclick: () => cb.onUse && cb.onUse(id) }, c);
     const input = h('input', { type: 'text', class: 'slip-gloss', maxLength: 48, placeholder: 'means…', autocomplete: 'off', spellcheck: false,
       oninput: e => { gloss[id] = e.target.value; for (const m of Object.values(slips)) { const o = m.get(id); if (o && o.input !== e.target) o.input.value = e.target.value; } relabel(); cb.onGloss && cb.onGloss(id, e.target.value); },
@@ -71,9 +76,27 @@ export function createNotebook(root, cb = {}) {
     const turn = h('button', { type: 'button', class: 'slip-turn', title: 'Turn it over', onclick: () => turnOver(id) }, TURN());
     const find = big && h('button', { type: 'button', class: 'slip-find', onclick: () => { only = id; show('songs'); body.focus(); } }, FIND(), h('span', {}));
     const el = h('li', { class: 'slip' }, use, turn, input, find);
-    const paint = () => paintSlip(fit(c, w, ht), id, w, ht, { tab }); paint();
+    const paint = () => { const [w, ht, tab] = big ? [166, 96, 34] : [size.w, size.h, tray.classList.contains('no-turning') ? 0 : size.tab]; paintSlip(fit(c, w, ht), id, w, ht, { tab }); }; paint();
     return { el, use, input, turn, find, paint };
   }
+  // Every slip that has been kept lies on the open page at once. The page is ruled for so many; when it is full the slips are laid
+  // closer, a few times in the whole game and not at every new one.
+  function arrange(n) {
+    const W = list.clientWidth || page.clientWidth - 22, H = page.clientHeight - 18, gx = 7, foot = 26; if (W < 60) return;
+    let best = null;
+    if (narrow.matches) { const cols = Math.max(2, Math.floor((W + gx) / 122)), w = Math.min(150, Math.floor((W - gx * (cols - 1)) / cols)); best = { w, h: Math.round(w * .54), tab: 44, cols }; }
+    else {
+      const cap = [4, 8, 12, 18, 24].find(c => c >= n) || n;
+      for (let cols = 2; cols <= Math.min(12, cap); cols++) {
+        const rows = Math.ceil(cap / cols), ht = Math.min(104, Math.floor((H - 5 * (rows - 1)) / rows - foot)), w = Math.min(Math.floor((W - gx * (cols - 1)) / cols), Math.round(ht * 2.15), 190), h2 = Math.min(ht, Math.round(w * .62));
+        if (h2 > 20 && (!best || w * h2 > best.w * best.h * 1.03)) best = { w, h: h2, tab: Math.round(Math.max(24, Math.min(34, w * .25))), cols };
+      }
+    }
+    if (!best) return; const same = ['w', 'h', 'tab', 'cols'].every(k => best[k] === size[k]); size = best;
+    list.style.setProperty('--cols', size.cols); list.style.setProperty('--slip', size.w + 'px'); list.style.setProperty('--slip-h', size.h + 'px'); list.style.setProperty('--slip-tab', size.tab + 'px');
+    if (!same) for (const s of slips.tray.values()) s.paint();
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => arrange(kept().length)).observe(page);
   function relabel() {
     for (const [where, m] of Object.entries(slips)) for (const [id, s] of m) {
       const d = describeShape(id), g = gloss[id];
@@ -83,7 +106,7 @@ export function createNotebook(root, cb = {}) {
     }
   }
   function layout() {
-    const order = ordered(); empty.hidden = order.length > 0;
+    const order = ordered(); empty.hidden = order.length > 0; arrange(order.length);
     for (const [where, m] of Object.entries(slips)) {
       const ul = where === 'tray' ? list : bookList; if (where === 'book' && !(isOpen && tab === 'shapes')) continue;
       for (const [id, s] of m) if (!order.some(o => o.id === id)) { s.el.remove(); m.delete(id); }
@@ -163,6 +186,7 @@ export function createNotebook(root, cb = {}) {
       return h('li', {}, c, h('span', {}, n.text || n.gloss || ''));
     })));
     body.append(page, h('nav', { class: 'log-nav', 'aria-label': 'Log pages' }, h('button', { type: 'button', class: 'btn-paper prev', disabled: pageNo === 0, onclick: () => go(-1) }, 'Earlier page'), h('span', {}, `${pageNo + 1} of ${pages.length}`), h('button', { type: 'button', class: 'btn-paper next', disabled: pageNo === pages.length - 1, onclick: () => go(1) }, 'Later page')));
+    if (handed) body.append(h('p', { class: 'log-down' }, h('button', { type: 'button', class: 'btn-key', title: 'Put it down (Space)', onclick: () => close() }, 'Put it down')));
   }
   function pageWires() {
     if (!wires.length) { body.append(h('p', { class: 'nb-empty' }, 'No wires from the mainland yet.')); return; }
@@ -171,9 +195,11 @@ export function createNotebook(root, cb = {}) {
     body.append(roll); body.scrollTop = body.scrollHeight;
   }
 
-  function open(k = 'shapes', { shape = null, from = null } = {}) {
+  let handed = false;
+  function open(k = 'shapes', { shape = null, from = null, inHand = false } = {}) {
+    handed = inHand;
     returnTo = from || document.activeElement; if (k === 'songs') only = shape; if (k === 'log' && !isOpen) pageNo = Math.max(0, pages.length - 1);
-    isOpen = true; book.hidden = false; show(k); tabs[TABS.findIndex(t => t[0] === k)].focus({ preventScroll: true }); if (cb.onOpen) cb.onOpen(k);
+    isOpen = true; book.hidden = false; show(k); (inHand ? body : tabs[TABS.findIndex(t => t[0] === k)]).focus({ preventScroll: true }); if (cb.onOpen) cb.onOpen(k);
   }
   function close() {
     if (!isOpen) return; isOpen = false; book.hidden = true; if (returnTo && returnTo.isConnected) returnTo.focus({ preventScroll: true }); if (cb.onClose) cb.onClose();
@@ -184,11 +210,11 @@ export function createNotebook(root, cb = {}) {
   /** A slip torn from the recorder flies to its place on the page. Call after setShapes() knows about it. */
   async function receive(id, { rect, ink = INK.deep } = {}) {
     const t = target(id); if (!t) return;
-    t.el.scrollIntoView({ block: 'nearest' }); if (isOpen) return;
+    if (!narrow.matches) t.el.scrollIntoView({ block: 'nearest' }); if (isOpen) return;
     const to = t.use.getBoundingClientRect(), seen = tray.getBoundingClientRect();
     if (rect && !reduced && seen.top < innerHeight && seen.bottom > 0) {
       hidden.add(id); layout();
-      const w = 112, ht = 62, c = h('canvas', { class: 'slip-flying' }); paintSlip(fit(c, w, ht), id, w, ht, { ink, tab: 27 });
+      const w = size.w, ht = size.h, c = h('canvas', { class: 'slip-flying' }); paintSlip(fit(c, w, ht), id, w, ht, { ink, tab: tray.classList.contains('no-turning') ? 0 : size.tab });
       Object.assign(c.style, { left: '0', top: '0' }); document.body.append(c);
       const at = (x, y, sx, r) => `translate(${x}px,${y}px) scale(${sx}) rotate(${r}deg)`, s0 = rect.width / w, mx = (rect.left + to.left) / 2, my = Math.min(rect.top, to.top) - 26;
       await c.animate([
@@ -203,10 +229,10 @@ export function createNotebook(root, cb = {}) {
   function settle(id) { const t = target(id); if (!t) return; t.el.classList.remove('just'); void t.el.offsetWidth; t.el.classList.add('just'); setTimeout(() => t.el.classList.remove('just'), 1600); }
 
   // Lifted to the lamp, rolled over its long edge, held so the ink shows through, laid down beside the first.
-  async function turnOver(id) {
+  async function turnOver(id, { from: hand = null } = {}) {
     if (turning) return turning;
-    const other = mirror(id), had = kept().some(s => s.id === other), start = target(id); if (!start) return;
-    const r0 = start.use.getBoundingClientRect(), panel = (isOpen ? body : tray).getBoundingClientRect();
+    const other = mirror(id), had = kept().some(s => s.id === other), start = hand || target(id)?.use; if (!start) return;
+    const r0 = (hand ? hand.firstChild : start).getBoundingClientRect(), panel = (hand ? hand.parentElement : isOpen ? body : tray).getBoundingClientRect();
     return turning = (async () => {
       const big = Math.min(300, panel.width - 60, 420), W = big, H = Math.round(W * .56);
       const top = Math.max(8, Math.min(innerHeight - H - 60, Math.max(panel.top, 0) + (Math.min(panel.bottom, innerHeight) - Math.max(panel.top, 0) - H) / 2)), left = panel.left + (panel.width - W) / 2;
@@ -228,10 +254,10 @@ export function createNotebook(root, cb = {}) {
         await wait(160);
         await sheet.animate([{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(-14deg)', offset: .12 }, { transform: 'rotateX(188deg)', offset: .86 }, { transform: 'rotateX(180deg)' }], { duration: 980, easing: 'cubic-bezier(.5,.05,.35,1)', fill: 'forwards' }).finished;
         land(); await inked.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, fill: 'forwards' }).finished; await wait(320);
-        const t = target(other); if (t) { t.el.scrollIntoView({ block: 'nearest' }); glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: 'forwards' }); await seat.animate([{ transform: 'none' }, { transform: from(t.use.getBoundingClientRect()) }], { duration: 440, easing: 'cubic-bezier(.5,0,.4,1)', fill: 'forwards' }).finished; }
+        const t = target(other), to = () => (hand ? hand.firstChild : t.use).getBoundingClientRect(); if (t) { if (!hand) t.el.scrollIntoView({ block: 'nearest' }); glow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: 'forwards' }); await seat.animate([{ transform: 'none' }, { transform: from(to()) }], { duration: 440, easing: 'cubic-bezier(.5,0,.4,1)', fill: 'forwards' }).finished; }
       }
       stage.remove(); hidden.delete(other); layout(); settle(other);
-      const t = target(other); if (t) t.use.focus({ preventScroll: true }); if (cb.announce) cb.announce(`The other side: ${describeShape(other)}.`);
+      const t = target(other); if (t && !hand) t.use.focus({ preventScroll: true }); if (cb.onTurned) cb.onTurned(other); if (cb.announce) cb.announce(`The other side: ${describeShape(other)}.`);
     })().catch(() => { document.querySelectorAll('.turn-stage').forEach(x => x.remove()); hidden.clear(); layout(); }).finally(() => { turning = null; });
   }
 
@@ -245,9 +271,13 @@ export function createNotebook(root, cb = {}) {
     setLogPages(a) { const n = pages.length; pages = a || []; tray.querySelector('.tab-log').classList.toggle('has-news', pages.length > n && n > 0); if (isOpen && tab === 'log' && pages.length !== n) show('log'); },
     setWires(a) { wires = a || []; if (isOpen && tab === 'wires') show('wires'); },
     addWire(w) { wires.push(w); if (isOpen && tab === 'wires') show('wires'); },
+    /** A meaning written somewhere else than on the slip. */
+    write(id, text) { gloss[id] = text; for (const m of Object.values(slips)) { const o = m.get(id); if (o) o.input.value = text; } relabel(); if (cb.onGloss) cb.onGloss(id, text); },
     focusShape(id) { const t = target(id); if (t) { t.el.scrollIntoView({ block: 'nearest' }); t.input.focus({ preventScroll: true }); settle(id); } },
     /** Until there is thin paper, nothing can be seen through it, and there is no button for it. */
-    setCanTurn(v) { for (const el of [tray, book]) el.classList.toggle('no-turning', !v); },
+    setCanTurn(v) { if (tray.classList.contains('no-turning') === !v) return; for (const el of [tray, book]) el.classList.toggle('no-turning', !v); for (const m of Object.values(slips)) for (const s of m.values()) s.paint(); },
+    /** The kept shapes in the order they lie in. */
+    get kept() { return ordered().map(s => ({ id: s.id, gloss: gloss[s.id] || '' })); },
     /** The song being played over again has a button to stop it. */
     setHearing(id) { hearing = id == null ? null : id; for (const b of book.querySelectorAll('.song-play')) b.textContent = hearing !== null && b.dataset.song === String(hearing) ? 'Stop' : 'Play'; },
     setReducedMotion(v) { reduced = !!v; },

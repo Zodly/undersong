@@ -97,8 +97,8 @@ in the harness; in the DOM never put an id in visible text, title or aria-label:
 
 UI modules: `ui/synth.js`, `ui/scene.js`, `ui/strip.js`, `ui/notebook.js`, `ui/desk.js`, `ui/main.js`, `ui/style.css`, `index.html`.
 ```js
-createSynth() -> { unlock(), sing(sentence, {from, onProgress(u), rate}) -> Promise, stop(), ambience({weather,hum,ship}), sfx(name), setVolume({master,song,room}) }
-createScene(canvas) -> { set(partialScene), setEchoes(list), resize(), frame(dt), destroy() }      // window view
+createSynth() -> { unlock(), sing(sentence, {from, onProgress(u), rate}) -> Promise, stop(), ambience({weather,hum,ship,ice,coda}), sfx(name), setVolume({master,song,room}) }
+createScene(canvas) -> { set(partialScene + view:'window'|'outside', glass:0..1), setEchoes(list), resize(), frame(dt), destroy() }      // window view
 createStrip(canvas) -> { draw(sentence, {from}) -> controller with progress(u) and done(), history(list), setGlosses(map), onTear(cb), resize(), frame(dt) }
 drawWord(ctx, wordId, x, y, w, h, {ink, reveal:0..1})   // exported by strip.js and used everywhere a shape appears
 ```

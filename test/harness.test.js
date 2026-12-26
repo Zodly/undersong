@@ -38,3 +38,12 @@ test('before the thin paper, nothing says that a shape can be turned over, and t
   const n = g.state.order.length; assert.match(h.run('turn 1'), /nothing shows/); assert.equal(g.state.order.length, n);
 });
 export { ANSWERS };
+test('the crate can be asked for by any of its names', () => {
+  const g = createGame(); while (BEATS[g.state.beat].id !== 'n4_hunger' || g.state.prompt.kind !== 'act') move(g);
+  for (const c of ['winch crate', 'winch herring', 'winch fish', 'winch down crate', 'winch the crate']) { const h = createGame(JSON.stringify(g.state)); createHarness(h).run(c); assert.equal(h.state.beat === g.state.beat && h.state.step === g.state.step, false, c); }
+  const h = createHarness(createGame(JSON.stringify(g.state))); assert.match(h.run('winch'), /On the hooks/); assert.match(h.run('winch up'), /already/); assert.match(h.run('winch kettle'), /cannot do that/);
+});
+test('lines that were cut stay cut', () => {
+  const all = JSON.stringify([BEATS, ENDINGS]); for (const x of ['odd feeling', 'two things about itself', 'no dignity', 'every sign of enjoyment', 'three and a half hours', 'nothing on the water. And at four', 'There is an hour']) assert.ok(!all.includes(x), x);
+  const g = createGame(), h = createHarness(g); assert.doesNotMatch(h.run('sing 1'), /still moving/);
+});

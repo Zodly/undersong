@@ -1,6 +1,6 @@
 // Plays dist/undersong.html in headless Chrome, through the interface a player has, and fails on any error.
 //   node tools/e2e.mjs            everything
-//   node tools/e2e.mjs play       one of: play, keyboard, reload, sizes, sandbox, endings
+//   node tools/e2e.mjs play       one of: play, keyboard, reload, sizes, desk, window, lessons, sandbox, endings
 // The page's clock is run fast for the long play; nothing else about it is changed. The answers come from test/solver.js. SPEED=1 in the environment plays it at its own pace, TRACE=1 says where it is.
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -98,7 +98,7 @@ async function play(page, { until = () => false, see, last, say = {} } = {}) {
       if (/title|settings/.test(s.screen)) return s;
       if (see) await see(s); if (/final/.test(s.screen)) return s; await page.locator('.screen .btn-key').last().click(); await page.waitForTimeout(60); continue;
     }
-    if (s.book) { if (see) await see(s); await page.keyboard.press('Escape'); continue; }
+    if (s.book) { if (see) await see(s); for (let i = 0; i < 12 && (await peek(page)).book; i++) { await page.keyboard.press('Space'); await page.waitForTimeout(60); } check(!(await peek(page)).book, 'Space puts a page down when it has been read'); continue; }
     if (s.goes) { if (s.go === 'Continue' && see) await see(s); await page.mouse.click(...s.at); await page.waitForTimeout(12); still = 0; continue; }
     if (s.turning || s.prompt?.kind === 'advance' || s.queue) { if (++still > 1500) throw new Error(`stuck: ${JSON.stringify({ ...s, shapes: 0, order: 0 })}`); await page.waitForTimeout(20); continue; }
     if (s.prompt?.kind === 'reply' || s.prompt?.kind === 'act') {
@@ -202,8 +202,67 @@ const parts = {
       for (const t of ['songs', 'log', 'open']) { await page.click(`.nb-tabs .tab-${t}`); await page.waitForTimeout(350); await wide(t); if (t !== 'open' || width < 800) await shot(page, `${width}-${t}`); await page.keyboard.press('Escape'); }
       await page.click('.nb-tabs .tab-songs'); const again = page.locator('.song-play').last(); await again.click(); await page.waitForTimeout(250); const on = await again.innerText(); await again.click(); await page.waitForTimeout(250);
       check(on === 'Stop' && await again.innerText() === 'Play', `${width} wide: an old song can be played over and stopped`); await page.keyboard.press('Escape');
-      await sing(page, 'SMALL KIN'); await page.waitForTimeout(3500); const s = await peek(page); check(BEATS[s.beat].id === 'n4_name' && s.prompt.kind === 'advance', `${width} wide: a song can be composed and sent`); await wide('singing'); await page.context().close();
+      if (width < 1180) { // the shapes are at the keys
+        const small = await page.evaluate(() => [...document.querySelectorAll('.keyer button, .keyer .reg, .tt-bar button, .pick-gloss, .gear, .strip-again')].filter(e => e.offsetParent).map(e => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.height < 43.5 || r.width < 43.5).map(([c, r]) => `${c} ${r.width.toFixed(0)}x${r.height.toFixed(0)}`)); check(!small.length, `${width} wide: everything at the keys can be touched${small.length ? ': ' + small.slice(0, 5) : ''}`);
+        await page.locator('.keyer').scrollIntoViewIfNeeded(); for (const w of ['SMALL', 'KIN']) { await keepShape(page, w); await page.locator(`.pick[aria-label^="Add to your song: ${describe(w)}."]`).click(); } await page.locator('.pick-gloss').fill('family'); check(await page.locator('.rail-word').count() === 2 && await page.locator('.notebook .slip-gloss').evaluateAll(a => a.some(x => x.value === 'family')), `${width} wide: shapes can be picked and pencilled at the keys`); await page.waitForTimeout(500); await shot(page, `${width}-picked`); await page.click('.btn-send');
+      } else await sing(page, 'SMALL KIN');
+      await page.waitForTimeout(3500); const s = await peek(page); check(BEATS[s.beat].id === 'n4_name' && s.prompt.kind === 'advance', `${width} wide: a song can be composed and sent`); await wide('singing'); await page.context().close();
     }
+  },
+
+  // Everything the notebook can hold lies open at once, the words are never cut through, and the paper is kept clean.
+  async desk() {
+    const g = createGame(), { move } = await import('../test/solver.js'); while (BEATS[g.state.beat].id !== 'n2_talk' || g.state.prompt.kind !== 'reply') move(g);
+    const bundle = n => { const s = JSON.parse(JSON.stringify(g.state)); if (n) { s.order = Object.keys(WORDS).slice(0, n); s.shapes = Object.fromEntries(s.order.map(id => [id, { heard: true, torn: true, turned: false, gloss: 'some words', sung: true }])); }
+      const v = createGame(s).view(), talk = Array.from({ length: 9 }, (_, i) => ({ who: ['narration', 'anders', 'you', 'tove'][i % 4], text: 'The strip hangs over the edge of the desk and moves a little in the draught, as if somebody had just let go of it. '.repeat(1 + i % 2).trim() })); return { save: { state: s, queue: [], shown: { scene: v.scene, echoes: v.echoes, clock: v.clock, night: v.night, title: v.title }, talk, final: null, ended: false } }; };
+    for (const [n, width, height] of [[3, 1280, 720], [12, 1280, 720], [24, 1280, 720], [24, 1200, 720], [24, 1366, 768], [24, 1920, 1080]]) {
+      const page = await open({ width, height, save: bundle(n), name: `${n} shapes` }); await begin(page); await page.waitForTimeout(1300);
+      const r = await page.evaluate(() => { const p = document.querySelector('.nb-page'), box = p.getBoundingClientRect(), all = [...p.querySelectorAll('.slip')].map(s => ({ s: s.getBoundingClientRect(), use: s.querySelector('.slip-use').getBoundingClientRect(), turn: s.querySelector('.slip-turn').getBoundingClientRect(), g: s.querySelector('.slip-gloss').getBoundingClientRect() }));
+        const hit = (r, c) => !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(c);
+        return { n: all.length, scrolls: p.scrollHeight - p.clientHeight, out: all.filter(a => a.s.bottom > box.bottom + 1 || a.s.right > box.right + 1).length, w: Math.min(...all.map(a => a.use.width)), turnW: Math.min(...all.map(a => a.turn.width)), h: Math.min(...all.map(a => a.use.height)), hits: all.every(a => hit(a.g, '.slip-gloss') && hit(a.turn, '.slip-turn')), page: document.querySelector('.undersong').scrollHeight - innerHeight }; });
+      check(r.n === n && r.scrolls <= 0 && !r.out && r.hits && r.h >= 40 && r.turnW >= 23 && r.page <= 0, `${n} shapes at ${width} by ${height} all lie on the page (${r.w} by ${r.h})${r.scrolls > 0 || r.page > 0 || r.out ? ' ' + JSON.stringify(r) : ''}`);
+      await shot(page, `desk-${n}-${width}`);
+      if (n === 3) { await page.click('.strip-older'); await page.waitForTimeout(700); check(await page.locator('.strip-latest').isVisible(), 'the paper can be pulled back'); await page.click('.strip-latest'); await page.waitForTimeout(700); check(!(await page.locator('.strip-latest').isVisible()), 'and let go again'); }
+      const cut = await page.evaluate(async () => { // every line of the sheet is either whole or not there, at any height it is rolled to
+        const roll = document.querySelector('.tt-roll'), bad = []; let least = 99;
+        for (let y = roll.scrollHeight; y >= 0; y -= 13) { roll.scrollTop = y; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const R = roll.getBoundingClientRect(), m = roll.style.clipPath.match(/[\d.]+(?=px)/g) || [0], T = R.top + +m[0], B = R.bottom - (m[2] ?? m[0]); let whole = 0;
+          for (const p of roll.querySelectorAll('.line')) { const t = p.querySelector('.tt-text'), lh = parseFloat(getComputedStyle(p).lineHeight), a = p.getBoundingClientRect(), end = a.bottom - parseFloat(getComputedStyle(p).paddingBottom), from = a.top + parseFloat(getComputedStyle(p).paddingTop) + (p.querySelector('.tt-who')?.offsetHeight || 0); if (!t) continue;
+            for (let l = from; l < end - 2; l += lh) { if (l < T - 2 && l + lh > T + 2) bad.push(['top', y]); if (l < B - 2 && l + lh > B + 2) bad.push(['foot', y]); if (l >= T - 2 && l + lh <= B + 2) whole++; } }
+          least = Math.min(least, whole); }
+        return { bad: bad.length, first: bad[0], least }; });
+      check(!cut.bad, `${width} by ${height}: no line of words is cut through${cut.bad ? ' ' + JSON.stringify(cut) : ''}`); if (n === 24) check(cut.least >= 7, `${width} by ${height}: at least seven lines can be read at once (${cut.least})`);
+      await page.context().close();
+    }
+  },
+
+  // The window: looked out of on purpose, and growing by itself when there is something to see.
+  async window() {
+    const g = createGame(); g.dispatch({ type: 'advance' }); const v = g.view(), base = { weather: 'clear', ship: null, moon: .5, ice: .3, lampDepth: null, lampOn: false, hum: .6, dawn: 0, surfaced: 0, strain: .3 };
+    const text = 'There is something out there, and it takes its time.', wide = p => p.locator('.window-frame.is-wide').count();
+    for (const [what, set] of Object.entries({ freighter: { ship: { kind: 'freighter', x: .5 } }, storm: { weather: 'storm' }, dark: { hum: 0 }, back: { surfaced: 1 }, tow: { ship: { kind: 'freighter', x: .5, engine: false, tow: { kind: 'boat', x: .76 } } }, dawn: { dawn: .45, weather: 'cloud' } })) {
+      const save = { save: { state: g.state, queue: [{ type: 'scene', set }, { type: 'text', who: 'narration', text }], shown: { scene: base, echoes: v.echoes, clock: v.clock, night: 3, title: 'A look' }, talk: [], final: null, ended: false } };
+      const page = await open({ save, name: `window ${what}`, reduced: what === 'dawn' }); await begin(page); await page.waitForTimeout(3000);
+      check(await wide(page) && await page.locator('.look-said').innerText() === text, `the window grows by itself: ${what}`); await shot(page, `look-${what}`);
+      await page.keyboard.press('Space'); await page.waitForTimeout(1100); check(!(await wide(page)) && (await page.locator('.tt-roll').innerText()).includes(text), `and one key ends it, with the words on the teletype: ${what}`);
+      if (what === 'freighter') {
+        await page.mouse.click(300, 90); await page.waitForTimeout(900); check(await wide(page) && await page.evaluate(() => innerWidth - document.querySelector('.window-frame canvas').getBoundingClientRect().width) < 1, 'pressing the glass fills the room with the window');
+        await page.mouse.click(300, 300); await page.waitForTimeout(900); check(!(await wide(page)), 'pressing it again comes back'); await page.keyboard.press('w'); await page.waitForTimeout(900); check(await wide(page), 'so does the W key'); await page.keyboard.press('Escape'); await page.waitForTimeout(900); check(!(await wide(page)) && !(await page.evaluate(() => document.querySelector('.desk').inert)), 'and Escape comes back to a desk that works');
+      }
+      await page.context().close();
+    }
+  },
+
+  // The first ten minutes: one label at a time, where it is needed, gone when it has been used.
+  async lessons() {
+    const page = await open({ name: 'lessons', speed: 4 }), tape = () => page.evaluate(() => { const t = document.querySelectorAll('.tape'); return t.length > 1 ? 'two at once' : t[0] && t[0].offsetParent ? t[0].className.replace('tape tape-', '') : ''; }), seen = []; await begin(page);
+    const note = async () => { const t = await tape(); if (t && seen.at(-1) !== t) seen.push(t); };
+    const first = await play(page, { until: s => !s.queue && s.prompt?.want === 'tear', see: note }); await page.waitForTimeout(300); await note(); check(first.prompt.want === 'tear' && seen.at(-1) === 'tear', 'the paper says that it tears when it is time to tear it');
+    await keepShape(page, 'ME'); await play(page, { until: s => !s.queue && s.prompt?.kind === 'reply', see: note }); await page.waitForTimeout(300); await note(); check(/Your turn/.test(await page.locator('.keyer-state').innerText()) && seen.at(-1) === 'pick', 'the keys say whose turn it is, and what to press');
+    check(await page.locator('.btn-send').isDisabled() && /Nothing to send/.test(await page.locator('.btn-send').getAttribute('title')), 'Send says why it does nothing'); await page.locator(byShape('slip', 'ME')).click(); await page.waitForTimeout(200); await note(); await page.click('.btn-send'); await page.waitForTimeout(100);
+    const why = await page.locator('.keyer-state').innerText(); check(why && !/Your turn/.test(why), `while something is happening the keys say what: ${why}`);
+    await play(page, { until: s => !s.queue && s.prompt?.kind === 'reply', see: note }); await page.waitForTimeout(300); await note(); await page.locator(byShape('slip', 'ME')).click(); await page.waitForTimeout(200); await note();
+    check(['go', 'tear', 'gloss', 'pick', 'send', 'more', 'height'].every(k => seen.includes(k)) && !seen.includes('two at once'), 'the labels came one at a time: ' + seen.join(', '));
+    await page.locator('.notebook .slip-gloss').first().fill('it'); await page.waitForTimeout(100); check((await tape()) !== 'gloss', 'and go when they have been used'); await page.context().close();
   },
 
   // In a frame that is allowed scripts and nothing else.

@@ -2,6 +2,9 @@
 //   node tools/listen.mjs            measure everything, write pictures to shots/, exit 1 if anything is out of bounds
 //   node tools/listen.mjs --wav      also write a dozen WAV files to shots/audio/ for a person to listen to
 //   node tools/listen.mjs --quick    one voice in one register, no pictures
+//   node tools/listen.mjs --pitch    all voices and registers against pitchAt, nothing else
+//   node tools/listen.mjs --levels   loudness and character only: no pitch, no pictures
+//   node tools/listen.mjs --wav-only only write the WAV files
 import { chromium } from 'playwright-core';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -166,11 +169,12 @@ const corr = (a, b) => {
 };
 
 // ------------------------------------------------------------ 1. every word
-const quick = args.has('--quick');
-const voices = quick ? ['deep'] : ['deep', 'you', 'tape'], registers = quick ? ['low'] : ['low', 'mid', 'high'];
+const wavOnly = args.has('--wav-only'), levels = args.has('--levels'), pitchOnly = args.has('--pitch');
+const quick = args.has('--quick') || levels || wavOnly || pitchOnly;
+const voices = levels || wavOnly ? [] : quick && !pitchOnly ? ['deep'] : ['deep', 'you', 'tape'], registers = quick && !pitchOnly ? ['low'] : ['low', 'mid', 'high'];
 const sheets = {};
-console.log('\nPITCH: tracked against pitchAt, all 24 words. "bare" is the voice alone; "laptop" is the full mix with its echo through a 250 Hz small speaker.');
-console.log('voice register |  bare: median  p95 cents | laptop: median  p95 cents | named right | mirror corr (worst) | gap depth dB | stray frames');
+if (voices.length) console.log('\nPITCH: tracked against pitchAt, all 24 words. "bare" is the voice alone; "laptop" is the full mix with its echo through a 250 Hz small speaker.');
+if (voices.length) console.log('voice register |  bare: median  p95 cents | laptop: median  p95 cents | named right | mirror corr (worst) | gap depth dB | stray frames');
 for (const from of voices) for (const register of registers) {
   const bare = [], small = [], tracks = {}, wrong = [], gaps = [];
   for (const id of Object.keys(WORDS)) {
@@ -225,6 +229,7 @@ const report = (name, ch, { quietClicks = true, loud = -14 } = {}) => {
 const head = t => console.log(`\n${t}\n${''.padEnd(30)}    LUFS  loudest  laptop    peak   clicks`);
 
 const got = {};
+if (!wavOnly && !pitchOnly) {
 head('SONG (a six-word sentence of varied shapes, left open)');
 for (const from of ['deep', 'you', 'tape']) for (const reg of ['low', 'mid', 'high']) {
   const s = S('SMALL KIN SOUND HARD YES COLD', reg, true), total = sentenceTimeline(s, { from }).total;
@@ -291,6 +296,50 @@ report('desk stopped', cut, { quietClicks: false });
 if (db(peak(after(cut, 2))) > -70) fail('stopSfx leaves something sounding');
 report('everything at once', await render({ seconds: 14, events: [{ do: 'ambience', arg: { weather: 'storm', hum: 1, ship: 1 } }, sing(s6, 'deep', 4, { distance: 0 }), { do: 'sfx', arg: 'bell', at: 6 }, { do: 'sfx', arg: 'winch', at: 6.2 }, { do: 'sfx', arg: 'teletype', opt: { count: 20 }, at: 6.4 }] }), { quietClicks: false, loud: -12 });
 
+// ------------------------------------------------------------ 2b. is it alive? Numbers for things people say about sounds.
+const band = (x, lo, hi) => { const y = highpass(highpass(x, lo), lo), w = (2 * Math.PI * hi) / SR, c = Math.cos(w), al = Math.sin(w) / Math.SQRT2, a0 = 1 + al, k = [(1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, (-2 * c) / a0, (1 - al) / a0]; return biquad(biquad(y, k), k); };
+const rmsOver = (x, t0, t1) => { let s = 0, c = 0; for (let i = Math.floor(t0 * SR); i < Math.min(x.length, t1 * SR); i++, c++) s += x[i] * x[i]; return Math.sqrt(s / (c || 1)); };
+console.log('\nCHARACTER');
+{ // On a dead level note a synthesizer's colour stands still. ABOVE has two level halves; follow the balance of its bands through the first.
+  const ids = 'ABOVE', tl = sentenceTimeline(S(ids)), spans = voicedSpans(tl);
+  for (const from of ['deep', 'you']) for (const reg of ['low', 'mid', 'high']) {
+    const [x] = await render({ seconds: tl.total + 1, events: [sing(S(ids, reg), from, 0, { seed: 11 })], water: false, mono: true });
+    const t0 = spans[0].t0 + 0.12, t1 = t0 + 0.4 * tl.total * (from === 'deep' ? 1 : 0.7), bands = [[100, 300], [300, 700], [700, 1500]].map(([a, b]) => band(x, a, b)), move = [];
+    for (let t = t0; t < t1; t += 0.04) { const e = bands.map(b => db(rmsOver(b, t, t + 0.06))); move.push([e[1] - e[0], e[2] - e[1]]); }
+    const range = k => quantile(move.map(m => m[k]), 0.95) - quantile(move.map(m => m[k]), 0.05), r = Math.max(range(0), range(1));
+    console.log(`  ${from} ${reg.padEnd(5)} colour moves ${r.toFixed(1)} dB across one level note`);
+    if (from === 'deep' && r < 3) fail(`deep/${reg}: the colour of a held note stands still (${r.toFixed(1)} dB)`);
+  }
+}
+{ // Size: how much of the voice is pressure below any note it sings.
+  for (const reg of ['mid', 'high']) {
+    const [x] = await render({ seconds: 6, events: [sing(S('ME HOLD YOU', reg), 'deep')], mono: true });
+    console.log(`  deep ${reg.padEnd(5)} water moved below 60 Hz: ${(db(rmsOver(band(x, 20, 60), 0, 5)) - db(rmsOver(x, 0, 5))).toFixed(1)} dB under the voice`);
+  }
+}
+{ // The stop: how fast the hum goes, what the next three seconds are like, and whether the room comes back.
+  const x = (await render({ seconds: 26, events: [{ do: 'ambience', arg: { weather: 'calm', hum: 1 } }, { do: 'ambience', arg: { hum: 0 }, at: 12 }], mono: true }))[0];
+  const lufs = (a, b) => loudness([x.slice(a * SR, b * SR), x.slice(a * SR, b * SR)]).lufs, line = (f, a, b) => { let c = 0, q = 0; const n = (b - a) * SR; for (let i = 0; i < n; i++) { const w = x[Math.floor(a * SR) + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)), p = (2 * Math.PI * f * i) / SR; c += w * Math.cos(p); q += w * Math.sin(p); } return db(Math.hypot(c, q) / n); }; // one mains harmonic
+  const was = lufs(8, 11.9), hole = lufs(14, 15.6), later = lufs(22, 26), gone = line(200, 11, 11.5) - line(200, 12.2, 12.7);
+  console.log(`  the hum stops: ${gone.toFixed(1)} dB less of the 200 Hz line after 0.2 s; room ${was.toFixed(1)}, then ${hole.toFixed(1)}, ten seconds on ${later.toFixed(1)} LUFS`);
+  if (gone < 20 || was - hole < 14) fail('the hum stopping is not a shock');
+  if (later - hole < 4) fail('the room does not come back after the hum stops');
+}
+{ // The last page must not speak. Nothing in it may glide, and no part of it may be shaped like a word or a breath.
+  const [l, r] = await render({ seconds: 90, events: [{ do: 'ambience', arg: { weather: null, hum: 0, coda: 1 } }] });
+  const res = report('coda alone', after([l, r], 15)), x = l;
+  let clear = 0, frames = 0, run = 0, longest = 0;
+  for (const reg of ['low', 'mid', 'high']) { run = 0; for (let t = 15; t < 88; t += 0.05) { const p = trackPitch(x, t, REGISTERS[reg].hz); frames++; if (p && p.clarity > 0.8) { clear++; run++; longest = Math.max(longest, run); } else run = 0; } }
+  console.log(`  coda: ${((100 * clear) / frames).toFixed(1)}% of moments have a trackable pitch, never for longer than ${(longest * 0.05).toFixed(2)} s (the shortest word lasts 0.83)`);
+  if (longest * 0.05 > 0.4) fail('the coda holds a pitch long enough to be taken for a word');
+  if (res.lufs > got.deepmid.lufs - 10) fail('the coda is too loud');
+  const low = []; for (let t = 15; t < 86; t += 2) low.push(loudness([x.slice(t * SR, (t + 2) * SR), r.slice(t * SR, (t + 2) * SR)]).lufs);
+  const tide = quantile(low, 0.9) - quantile(low, 0.1);
+  console.log(`  coda: comes and goes by ${tide.toFixed(1)} LU`);
+  if (tide < 6) fail('the coda is a drone');
+}
+}
+
 // ------------------------------------------------------------ 3. the live wrapper, in a real (muted) AudioContext
 if (!quick) {
   console.log('\nLIVE WRAPPER');
@@ -307,6 +356,7 @@ if (!quick) {
     const a = run({ words: ['ME', 'KIN'], register: 'low', open: true }); await new Promise(r => setTimeout(r, 200)); const b = run({ words: ['NO'], register: 'high', open: false }, { from: 'you' });
     out.replaced = [await a, await b];
     out.empty = await run({ words: [], register: 'mid', open: false });
+    for (const mood of [{ coda: 1 }, { hum: 0 }, { hum: 0.6 }, { hum: 0 }, { coda: 0, weather: 'storm' }]) { s.ambience(mood); await new Promise(r => setTimeout(r, 250)); }
     out.sfx = ['pen', 'tear', 'paper turn', 'nonsense'].map(n => !!s.sfx(n));
     s.stop({ all: true }); s.destroy(); out.afterDestroy = await run({ words: ['YES'], register: 'mid', open: false });
     return out;
@@ -394,7 +444,7 @@ if (!quick) {
   }
 }
 
-if (args.has('--wav')) {
+if (args.has('--wav') || wavOnly) {
   const dir = path.join(root, 'shots', 'audio');
   await mkdir(dir, { recursive: true });
   const wav = async (name, seconds, events) => {
@@ -406,7 +456,7 @@ if (args.has('--wav')) {
     console.log('  shots/audio/' + name + '.wav');
   };
   console.log('\nWAV');
-  const calm = { do: 'ambience', arg: { weather: 'calm', hum: 1 } };
+  const calm = { do: 'ambience', arg: { weather: 'calm', hum: 1 } }, room = (arg, at = 0) => ({ do: 'ambience', arg, at });
   await wav('01-deep-question-high', 17, [sing(S('SMALL KIN SOUND', 'high', true))]);
   await wav('02-deep-low', 15, [sing(S('ME HOLD YOU', 'low'))]);
   await wav('03-deep-middle-far', 15, [sing(S('YOU KIN', 'mid'), 'deep', 0, { distance: 0.9 })]);
@@ -414,10 +464,15 @@ if (args.has('--wav')) {
   await wav('05-you-answer', 12, [sing(S('SMALL KIN SOUND', 'mid', true), 'you')]);
   await wav('06-tape', 10, [sing(S('ME HOLD SMALL KIN', 'mid'), 'tape')]);
   await wav('07-call-and-answer-calm', 26, [calm, sing(S('YOU COME', 'mid', true), 'deep', 3), sing(S('YES'), 'you', 13), sing(S('WARM'), 'deep', 16)]);
-  await wav('08-storm', 20, [{ do: 'ambience', arg: { weather: 'storm', hum: 1 } }, sing(S('ME HOLD', 'mid'), 'deep', 8)]);
-  await wav('09-hum-fails', 26, [calm, { do: 'ambience', arg: { hum: 0 }, at: 8 }, sing(S('SMALL KIN SILENT', 'mid', true), 'deep', 14)]);
-  await wav('10-freighter', 24, [calm, { do: 'ambience', arg: { ship: 1 }, at: 5 }, { do: 'ambience', arg: { ship: null }, at: 15 }]);
+  await wav('08-storm', 20, [room({ weather: 'storm', hum: 1 }), sing(S('ME HOLD', 'mid'), 'deep', 8)]);
+  await wav('09-hum-fails', 26, [calm, room({ hum: 0 }, 8), sing(S('SMALL KIN SILENT', 'mid', true), 'deep', 14)]);
+  await wav('10-freighter', 24, [calm, room({ ship: 1 }, 5), room({ ship: null }, 15)]);
   await wav('11-desk', 20, [['pen', 0.5], ['tear', 1.5], ['turn', 3], ['teletype', 4.2, { count: 12 }], ['winch', 6.2], ['switch', 9.4], ['lamp', 10.3], ['bell', 12]].map(([arg, at, opt]) => ({ do: 'sfx', arg, at, opt })));
+  await wav('12-same-words-three-times', 26, [sing(S('ME HOLD', 'low'), 'deep', 0.2), sing(S('ME HOLD', 'mid'), 'deep', 8.4), sing(S('ME HOLD', 'high'), 'deep', 16.6)]);
+  await wav('13-breath-alone', 6, [sing(S('~'), 'deep', 0.3)]);
+  await wav('14-room-at-night', 24, [room({ weather: 'snow', hum: 0.9 })]);
+  await wav('15-room-without-the-hum', 24, [room({ weather: 'snow', hum: 0 })]);
+  if ((await readFile(path.join(root, 'src/ui/synth.js'), 'utf8')).includes('coda')) await wav('16-coda', 45, [room({ weather: 'calm', hum: 0, coda: 1 })]);
 }
 
 await browser.close();

@@ -160,7 +160,7 @@ function paintBands(ctx, x, y, w, bh, step, labels) {
 
 export function createStrip(canvas, opts = {}) {
   const ctx = canvas.getContext('2d');
-  let W = 0, H = 0, dpr = 1, pps = 120, penX = 0, mt = 0, mb = 0, bh = 0, tile = null, tileW = 0;
+  let W = 0, H = 0, dpr = 1, pps = 120, penX = 0, ml = 0, mt = 0, mb = 0, bh = 0, tile = null, tileW = 0, scale = null, call = false, aim = null;
   let songs = [], glosses = {}, torn = null, live = null, dirty = true, reduced = !!opts.reducedMotion, hum = 0, clockT = 0;
   let feed = 0, shown = 0, back = 0, backTo = 0, hover = null, drag = null, cbTear = opts.onTear, cbPick = opts.onPick;
   const pens = { deep: { y: 0, lift: 1 }, you: { y: 0, lift: 1 } };
@@ -178,10 +178,11 @@ export function createStrip(canvas, opts = {}) {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
     dpr = Math.min(2, window.devicePixelRatio || 1); W = w; H = h;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    penX = Math.round(W - clamp(W * .2, 74, 330));
-    pps = Math.round(clamp(penX / 9.4, 74, 200));
-    mt = Math.round(clamp(H * .115, 28, 44)); mb = Math.round(clamp(H * .14, 34, 62)); bh = (H - mt - mb) / 3;
-    makeTile(); placeKeys(); dirty = true;
+    ml = Math.round(clamp(W * .1, 70, 124)); canvas.parentElement.style.setProperty('--scale-w', ml + 'px');   // the fixed scale; the paper runs out from under it
+    penX = Math.round(W - clamp(W * .15, 60, 270));
+    pps = Math.round(clamp((penX - ml) / 6.5, 66, 230));
+    mt = Math.round(clamp(H * .11, 28, 46)); mb = Math.round(clamp(H * .13, 34, 62)); bh = (H - mt - mb) / 3; canvas.parentElement.style.setProperty('--scale-t', mt + 'px');
+    makeTile(); makeScale(); placeKeys(); dirty = true;
     for (const k in pens) pens[k].y = parkY(k);
   }
   const parkY = k => (k === 'deep' ? mt * .5 : H - mb * .38);
@@ -200,17 +201,31 @@ export function createStrip(canvas, opts = {}) {
     for (let i = 0; i < 50; i++) { const x = Math.round(i * pps / 10) + .5; line(x, mt, x, H - mb, i % 5 ? .15 : .36); }
     for (let b = 0; b < 3; b++) for (let k = 1; k < 7; k++) { const y = Math.round(mt + bh * (b + k / 7)) + .5; line(0, y, tileW, y, .15); }
     for (let b = 0; b <= 3; b++) { const y = Math.round(mt + bh * b) + .5; line(0, y, tileW, y, .72, 1.4); if (b && b < 3) line(0, y + 3, tileW, y + 3, .35); }
-    c.fillStyle = `rgba(${GRID},.5)`; c.textBaseline = 'top';
-    const fs = clamp(H * .038, 11, 15);
-    ['HIGH', 'MIDDLE', 'LOW'].forEach((n, b) => { c.font = `700 ${fs}px ${TYPE}`; if ('letterSpacing' in c) c.letterSpacing = '2px'; c.fillText(n, pps * .52 + 4, mt + bh * b + 6); });
-    if ('letterSpacing' in c) c.letterSpacing = '0px';
-    c.font = `${fs - 1}px ${TYPE}`; c.textBaseline = 'middle';
-    ['622', '277', '123', '55 Hz'].forEach((n, b) => { const y = mt + bh * b + .5, tw = c.measureText(n).width; c.fillStyle = PAPER; c.fillRect(pps * 3.02, y - 5, tw + 6, 10); c.fillStyle = `rgba(${GRID},.82)`; c.fillText(n, pps * 3.02 + 3, y + 1); });
     for (let i = 0; i < 10; i++) for (const y of [7, H - 7]) {              // sprocket holes
       const x = (i + .25) * pps / 2;
       c.fillStyle = '#1b2422'; c.beginPath(); c.roundRect(x, y - 2.6, 7, 5.2, 2); c.fill();
       c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x + 1, y + 3.4); c.lineTo(x + 6, y + 3.4); c.stroke();
     }
+  }
+
+  // The scale is a plate bolted to the frame. It does not move, and nothing is ever printed on the paper itself.
+  function makeScale() {
+    scale = document.createElement('canvas'); scale.width = ml * dpr; scale.height = H * dpr; const c = scale.getContext('2d'); c.scale(dpr, dpr);
+    let g = c.createLinearGradient(0, 0, ml, 0); g.addColorStop(0, '#33493f'); g.addColorStop(.12, '#42594f'); g.addColorStop(.9, '#3b5249'); g.addColorStop(1, '#22322c'); c.fillStyle = g; c.fillRect(0, 0, ml, H);
+    c.fillStyle = 'rgba(255,226,160,.07)'; c.fillRect(0, mt + bh, ml, bh);
+    const small = ml < 76, fs = small ? 12 : clamp(Math.round(bh * .24), 15, 19), ns = small ? 12 : clamp(Math.round(bh * .19), 13, 16), nums = ['622', '277', '123', '55'];
+    c.textBaseline = 'middle';
+    for (let b = 0; b <= 3; b++) {
+      const y = Math.round(mt + bh * b); c.fillStyle = 'rgba(243,235,213,.95)'; c.fillRect(ml - 13, y, 13, 1.6);
+      c.font = `${ns}px ${TYPE}`; c.textAlign = 'right'; c.fillStyle = 'rgba(243,235,213,.8)'; c.fillText(nums[b] + (b === 3 && !small ? ' Hz' : ''), ml - 17, y + (b ? 1 : ns * .55));
+      if (b < 3) for (let k = 1; k < 7; k++) { c.fillStyle = 'rgba(243,235,213,.42)'; c.fillRect(ml - 6, Math.round(y + bh * k / 7), 6, 1); }
+    }
+    c.textAlign = 'left'; c.font = `700 ${fs}px ${TYPE}`; ['HIGH', 'MIDDLE', 'LOW'].forEach((n, b) => { c.fillStyle = '#f6eeda'; c.fillText(n, small ? 5 : 11, mt + bh * (b + .5) + 1); });
+  }
+  function paintScale() {
+    const g = ctx.createLinearGradient(ml, 0, ml + 16, 0); g.addColorStop(0, 'rgba(16,20,18,.62)'); g.addColorStop(.35, 'rgba(16,20,18,.2)'); g.addColorStop(1, 'rgba(16,20,18,0)'); ctx.fillStyle = g; ctx.fillRect(ml, 0, 16, H);
+    ctx.drawImage(scale, 0, 0, ml, H);
+    if (aim) { const y = bandTop(aim) + bh / 2, s = clamp(bh * .12, 6, 10); ctx.fillStyle = '#ef8a4a'; ctx.beginPath(); ctx.moveTo(ml - 1, y); ctx.lineTo(ml - 1 - s * 1.5, y - s); ctx.lineTo(ml - 1 - s * 1.5, y + s); ctx.fill(); }   // where the keyer is set to sing
   }
 
   // -- songs on the paper
@@ -283,7 +298,7 @@ export function createStrip(canvas, opts = {}) {
   function reveal(it) {
     const t = it.s.t0 + it.p.start, x = penX + (t - feed + backTo) * pps;
     btns.forEach(b => { b.b.tabIndex = b === it ? 0 : -1; });
-    if (x < 30) backTo = feed - t - (penX - 40) / pps + 0; else if (x + it.p.dur * pps > W - 20) backTo = Math.max(0, backTo - (x + it.p.dur * pps - penX) / pps);
+    if (x < ml + 12) backTo = feed - t - (penX - ml - 24) / pps; else if (x + it.p.dur * pps > W - 20) backTo = Math.max(0, backTo - (x + it.p.dur * pps - penX) / pps);
     backTo = Math.max(0, backTo); dirty = true;
   }
 
@@ -299,14 +314,14 @@ export function createStrip(canvas, opts = {}) {
     labelKeys();
   }
   function hit(e) {
-    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (x < ml) return null;
     for (const s of songs) if (s.done) for (let i = 0; i < s.tl.parts.length; i++) {
       if (s.tl.parts[i].id === '~') continue; const b = boxOf(s, i);
       if (x >= b.x && x <= b.x + b.w && y >= b.y - 4 && y <= b.y + b.h + (glosses[s.tl.parts[i].id] ? 20 : 4)) return { s, i };
     }
     return null;
   }
-  const maxBack = () => Math.max(0, feed - (songs[0] ? songs[0].t0 - .4 : 0) - (penX - 20) / pps);
+  const maxBack = () => Math.max(0, feed - (songs[0] ? songs[0].t0 - .4 : 0) - (penX - ml - 20) / pps);
   function move(e) {
     if (!drag) { const h = hit(e); if ((h && h.s) !== (hover && hover.s) || (h && h.i) !== (hover && hover.i)) { hover = h; dirty = true; canvas.style.cursor = h ? 'pointer' : maxBack() ? 'grab' : ''; } return; }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -358,6 +373,7 @@ export function createStrip(canvas, opts = {}) {
       if (y0 !== pen.y || l0 !== pen.lift) dirty = true;
     }
     clockT += dt; if (hum > .02 && !reduced) dirty = true;                 // the generator shivers the pens
+    if (call && !reduced) dirty = true;
     if (!dirty) return; dirty = false; render();
     if (document.activeElement && keys.contains(document.activeElement)) placeKeys();
   }
@@ -367,12 +383,12 @@ export function createStrip(canvas, opts = {}) {
     const t0 = shown - back - penX / pps; let x = -(((t0 * pps) % tileW) + tileW) % tileW; x = Math.round(x * dpr) / dpr;
     for (; x < W; x += tileW) ctx.drawImage(tile, x, 0, tileW, H);
     for (const s of songs) if (X(endOf(s)) > -60 && X(s.t0) < W + 60) paintSong(s);
-    paintLight(); paintPens();
+    paintLight(); paintScale(); paintPens();
   }
 
   function paintSong(s) {
     const x0 = X(s.t0), ink = INK[s.from] || INK.deep, top = bandTop(s.sentence.register), now = s.done ? 1e9 : shown - s.t0;
-    // margin: the clock, and whose hand it was
+    // the top edge: the clock, and whose hand it was
     if (now > 0) {
       ctx.save(); ctx.font = `700 ${clamp(H * .045, 13, 17)}px ${TYPE}`; ctx.textBaseline = 'middle'; ctx.fillStyle = ink;
       const y = mt * .5 + 3, d = s.from === 'you' ? -1 : 1, label = [s.clock, s.from === 'you' ? 'SKARV' : s.from === 'tape' ? 'TAPE' : ''].filter(Boolean).join(' ');
@@ -388,12 +404,13 @@ export function createStrip(canvas, opts = {}) {
         if (hot && s.done) { ctx.save(); ctx.fillStyle = 'rgba(255,252,240,.6)'; ctx.fillRect(x - 5, top + 1, w + 10, bh - 2); ctx.restore(); }
         drawWord(ctx, p.id, x, top, w, bh, { ink, reveal: r });
       }
-      if (p.id !== '~' && s.done && !gone && !isTorn(p.id)) perforate(x - 5, top + 1, w + 10, bh - 2, hot);
+      if (p.id !== '~' && s.done && !gone && !isTorn(p.id)) perforate(x - 5, top + 1, w + 10, bh - 2, hot, call && !drag);
       if (r >= 1 && glosses[p.id]) drawGloss(ctx, glosses[p.id], x + w / 2, top + bh + 3, w + WORD_GAP * pps * .85, clamp(H * .056, 16, 23), H > 330 || s.sentence.register !== 'low' ? 2 : 1, true);
     });
   }
-  function perforate(x, y, w, h, hot) {
-    ctx.save(); ctx.strokeStyle = hot ? 'rgba(40,40,46,.85)' : 'rgba(70,62,50,.38)'; ctx.lineWidth = hot ? 1.8 : 1.3; ctx.setLineDash([3, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+  function perforate(x, y, w, h, hot, calls) {
+    ctx.save(); if (calls) { const a = reduced ? .8 : .55 + .35 * Math.sin(clockT * 3.2); ctx.fillStyle = `rgba(255,214,120,${a * .3})`; ctx.fillRect(x, y, w, h); ctx.strokeStyle = `rgba(186,104,10,${a})`; ctx.lineWidth = 3; ctx.strokeRect(x, y, w, h); }
+    ctx.strokeStyle = hot ? 'rgba(40,40,46,.85)' : 'rgba(70,62,50,.38)'; ctx.lineWidth = hot ? 1.8 : 1.3; ctx.setLineDash([3, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
     if (hot) {                                                            // a corner comes up under the thumb
       const c = Math.min(20, h * .26), rx = x + w, ry = y + h;
       ctx.fillStyle = PLY; ctx.beginPath(); ctx.moveTo(rx + 1, ry - c); ctx.lineTo(rx + 1, ry + 1); ctx.lineTo(rx - c, ry + 1); ctx.fill();
@@ -408,8 +425,6 @@ export function createStrip(canvas, opts = {}) {
     let g = ctx.createRadialGradient(W * .52, -H * .2, H * .1, W * .52, -H * .1, W * .74);   // multiplied, so ink stays ink
     g.addColorStop(0, '#fff3d8'); g.addColorStop(.3, '#fff8ea'); g.addColorStop(.62, '#dcdad0'); g.addColorStop(1, '#8d9693');
     ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
-    g = ctx.createLinearGradient(0, 0, 34, 0); g.addColorStop(0, 'rgba(16,20,20,.7)'); g.addColorStop(.35, 'rgba(16,20,20,.22)'); g.addColorStop(1, 'rgba(16,20,20,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 34, H);
     const rw = clamp(W * .05, 22, 62), x = W - rw; g = ctx.createLinearGradient(x, 0, W, 0);  // the supply roll
     g.addColorStop(0, 'rgba(30,24,14,.32)'); g.addColorStop(.1, 'rgba(30,24,14,.05)'); g.addColorStop(.36, 'rgba(255,248,226,.42)'); g.addColorStop(.7, 'rgba(60,48,28,.22)'); g.addColorStop(1, 'rgba(14,14,12,.78)');
     ctx.fillStyle = g; ctx.fillRect(x, 0, rw, H);
@@ -458,7 +473,7 @@ export function createStrip(canvas, opts = {}) {
   }
 
   resize();
-  if (document.fonts && document.fonts.load) Promise.all([document.fonts.load(`16px ${HAND}`), document.fonts.load(`700 14px ${TYPE}`), document.fonts.load(`14px ${TYPE}`)]).then(() => { if (W) { makeTile(); dirty = true; } }).catch(() => {});
+  if (document.fonts && document.fonts.load) Promise.all([document.fonts.load(`16px ${HAND}`), document.fonts.load(`700 14px ${TYPE}`), document.fonts.load(`14px ${TYPE}`)]).then(() => { if (W) { makeTile(); makeScale(); dirty = true; } }).catch(() => {});
 
   return {
     draw, history, resize, frame,
@@ -468,6 +483,12 @@ export function createStrip(canvas, opts = {}) {
     setHum(v) { hum = clamp(v || 0, 0, 1); dirty = true; },
     setReducedMotion(v) { reduced = !!v; dirty = true; },
     onTear(cb) { cbTear = cb; }, onPick(cb) { cbPick = cb; },
+    /** Lights every shape that can still be torn off, when that is what is wanted. */
+    setCall(v) { if (call !== !!v) { call = !!v; dirty = true; } },
+    /** The height the keyer is set to, marked on the scale; null when there is nothing on the keyer. */
+    setAim(r) { if (aim !== r) { aim = r; dirty = true; } },
+    /** Pulls the paper: 1 back by most of a sheet, 0 to where the pen is. */
+    pull(d) { backTo = d ? clamp(backTo + (penX - ml) / pps * .7, 0, maxBack()) : 0; dirty = true; }, get older() { return maxBack() - backTo > .4; },
     lookBack(seconds) { backTo = clamp(seconds, 0, maxBack()); dirty = true; },
     focus() { if (roving) roving.b.focus({ preventScroll: true }); },
     get busy() { return !!live; }, get away() { return backTo > .05 || (!!drag && drag.mode); },

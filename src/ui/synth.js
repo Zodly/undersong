@@ -90,15 +90,16 @@ export function voicedSpans(timeline) {
 }
 
 const SHAPE = { // seconds: attack, release before the end of the span, release after it
-  deep: { a: 0.075, r1: 0.015, r2: 0.14 },
-  tape: { a: 0.075, r1: 0.015, r2: 0.14 },
+  deep: { a: 0.13, r1: 0.02, r2: 0.22 },
+  tape: { a: 0.13, r1: 0.02, r2: 0.22 },
   you:  { a: 0.014, r1: 0.006, r2: 0.022 },
 };
 export const CONTROL_RATE = 400;
-const TAIL = 0.5; // control curves run this long past the last word
+const TAIL = 0.9; // control curves run this long past the last word
 
-// The curves that drive one sung sentence, sampled at CONTROL_RATE: frequency in hertz, loudness, air, brightness,
-// and the closing breath. This is the whole performance; the graph only gives it a throat.
+// The curves that drive one sung sentence, sampled at CONTROL_RATE. `freq` is the contour, in hertz. Everything else is the
+// animal around it: loudness, air, the two moving resonances of its throat (f1, f2), the water it pushes (sub), where it is
+// (pan), and the closing breath. This is the whole performance; the graph only gives it a body.
 export function controlCurves(sentence, { from = 'deep', rate = 1, seed = 1 } = {}) {
   const timeline = sentenceTimeline(sentence, { from, rate });
   const spans = voicedSpans(timeline);
@@ -108,15 +109,22 @@ export function controlCurves(sentence, { from = 'deep', rate = 1, seed = 1 } = 
   const machine = from === 'you';
   const shape = SHAPE[from] || SHAPE.deep;
   const rng = makeRng(seed);
-  const slow = wander(rng, 0.8, seconds), quick = wander(rng, 4.5, seconds);
-  const swell = wander(rng, 1.3, seconds), rough = wander(rng, 11, seconds), throat = wander(rng, 0.9, seconds);
+  const slow = wander(rng, 0.8, seconds), quick = wander(rng, 4.5, seconds), jitter = wander(rng, 60, seconds);
+  const swell = wander(rng, 1.3, seconds), rough = wander(rng, 11, seconds);
+  const throat = wander(rng, 0.9, seconds), tongue = wander(rng, 1.7, seconds), drift = wander(rng, 0.16, seconds);
+  const slack = wander(rng, 2.2, seconds);
   const wowPhase = rng() * 6.283;
+  // How each stretch is delivered: how wide the mouth opens, when it is widest, how hard it leans. Chance, never the word:
+  // the voice must not say more than the paper does.
+  const manner = spans.map(() => ({ wide: 0.6 + 0.4 * rng(), when: 0.4 + 0.3 * rng(), lean: 0.86 + 0.14 * rng() }));
 
-  const freq = new Float32Array(n), amp = new Float32Array(n), air = new Float32Array(n);
-  const bright = new Float32Array(n), breath = new Float32Array(n);
+  const make = () => new Float32Array(n);
+  const freq = make(), amp = make(), air = make(), bright = make(), breath = make(), f1 = make(), f2 = make(), sub = make(), send = make(), pan = make(), loose = make();
   const valueIn = (s, t) => pitchAt(s.word, clamp((t - s.t0) / (s.t1 - s.t0) * (s.u1 - s.u0) + s.u0, s.u0 + 1e-9, s.u1 - 1e-9));
-  const hold = shape.r2 + 0.02;
-  let k = 0;
+  // A release may be long, but never so long that it fills the silence after it.
+  const release = spans.map((s, i) => (spans[i + 1] ? Math.min(shape.r2, (spans[i + 1].t0 - s.t1) * 0.6) : shape.r2));
+  const b = timeline.segments.find(s => s.breath);
+  let k = 0, open = 0.1, push = 0, trail = 0;
   for (let i = 0; i < n; i++) {
     const t = i / CONTROL_RATE;
     while (k < spans.length - 1 && t >= spans[k + 1].t0) k++;
@@ -128,46 +136,81 @@ export function controlCurves(sentence, { from = 'deep', rate = 1, seed = 1 } = 
         // The voice has stopped. Hold the last pitch while it dies away, then move, silently, to where the next begins.
         v = valueIn(s, s.t1);
         if (next) {
-          const leave = Math.min(s.t1 + hold, next.t0 - 0.02), arrive = next.t0 - 0.005;
+          const leave = Math.min(s.t1 + release[k] + 0.02, next.t0 - 0.02), arrive = next.t0 - 0.005;
           if (t > leave) v += (valueIn(next, next.t0) - v) * ease((t - leave) / Math.max(0.001, arrive - leave));
         }
       }
     }
     // Living irregularity, in cents: small enough never to bend a contour.
-    let cents = machine ? 0 : slow(t) * 6 + quick(t) * 3;
+    let cents = machine ? 0 : slow(t) * 6 + quick(t) * 5 + jitter(t) * 7;
     if (from === 'tape') cents += 9 * Math.sin(6.283 * 0.55 * t + wowPhase) + 3 * Math.sin(6.283 * 6.3 * t);
     freq[i] = hz * 2 ** ((v * SPAN_SEMITONES) / 12 + cents / 1200);
 
-    let a = 0, arc = 0;
+    let a = 0, arc = 0, mouth = 0.08, lean = 1, lag = 0, tailward = 1;
     for (let j = Math.max(0, k - 1); j <= Math.min(spans.length - 1, k + 1); j++) {
-      const p = spans[j], len = p.t1 - p.t0, rise = Math.min(shape.a, len * 0.35);
-      if (t < p.t0 || t > p.t1 + shape.r2) continue;
-      const e = ease((t - p.t0) / rise) * (1 - ease((t - (p.t1 - shape.r1)) / (shape.r1 + shape.r2)));
-      if (e > a) { a = e; arc = Math.sin(Math.PI * clamp((t - p.t0) / len, 0, 1)); }
+      const p = spans[j], len = p.t1 - p.t0, rise = Math.min(shape.a, len * 0.35), r2 = release[j];
+      if (t >= p.t0 && t < p.t1 + r2 * 1.5) lag = Math.max(lag, ease((t - p.t0) / rise) * (1 - ease((t - p.t1) / (r2 * 1.5))));
+      if (t < p.t0 || t > p.t1 + r2) continue;
+      const e = ease((t - p.t0) / rise) * (1 - ease((t - (p.t1 - shape.r1)) / (shape.r1 + r2)));
+      if (e > a) {
+        a = e;
+        const u = clamp((t - p.t0) / len, 0, 1), m = manner[j];
+        arc = Math.sin(Math.PI * u);
+        mouth = 0.08 + m.wide * (u < m.when ? ease(u / m.when) : 1 - 0.75 * ease((u - m.when) / (1 - m.when)));
+        lean = m.lean;
+        tailward = clamp((t - p.t1 + 0.05) / 0.09, 0, 1);
+      }
     }
     if (machine) {
-      amp[i] = a;
-      bright[i] = 1;
-    } else {
-      amp[i] = a * (0.84 + 0.16 * arc) * (1 + 0.07 * swell(t) + 0.045 * rough(t));
-      bright[i] = 0.62 + 0.24 * arc + 0.14 * throat(t);
-      air[i] = a * (0.75 + 0.25 * swell(t + 0.4));
+      // The oscillator does its best: it catches on the second try, and then the supply sags a little under it.
+      const on = s ? Math.max(0, t - s.t0) : 0, stumble = 1 - 0.4 * Math.exp(-on / 0.06) * (0.5 - 0.5 * Math.cos(6.283 * 27 * on));
+      amp[i] = a * (0.86 + 0.14 * Math.exp(-on / 0.12)) * stumble * (1 + 0.03 * rough(t));
+      continue;
     }
+    if (b && t > b.start - 0.1) {
+      // Taking a breath in, and keeping it: the throat opens slowly and does not close again.
+      mouth = 0.1 + 0.9 * ease((t - b.start) / (b.dur * 0.5));
+    }
+    open += (mouth - open) * 0.03;              // about 80 ms: a mouth this size is heavy
+    push += (a - push) * (a > push ? 0.012 : 0.004);
+    bright[i] = 0.15 + 1.1 * open + 0.2 * throat(t);
+    amp[i] = a * lean * (0.6 + 0.4 * arc) * (1 + 0.14 * swell(t) + 0.08 * quick(t + 0.7) + 0.06 * rough(t) + 0.04 * jitter(t + 0.3));
+    air[i] = lag * (0.55 + 0.45 * (1 - arc)) * (1 + 0.3 * swell(t + 0.4) + 0.2 * rough(t + 0.2));
+    // Resonances of one large body, the same at every register. They only move aside for a note that climbs above them.
+    const note = freq[i];
+    f1[i] = Math.hypot(180 + 230 * open + 40 * throat(t), 0.85 * note);
+    f2[i] = Math.hypot(500 + 520 * open + 190 * tongue(t), 1.15 * note);
+    sub[i] = push * (0.8 + 0.35 * rough(t) * 0.5 + 0.2 * swell(t));
+    // The sea keeps the end of a word better than its beginning: the echo opens as each note is let go, not under it.
+    trail += (tailward - trail) * 0.02;
+    send[i] = trail;
+    pan[i] = 0.42 * drift(t);
+    loose[i] = -4 + 7 * slack(t);
   }
-  const b = timeline.segments.find(s => s.breath);
   if (b) {
-    // Held, toneless, with a slow pulse in it like something keeping still. It does not resolve; it only thins.
-    const swellIn = machine ? 0.05 : Math.min(0.5, b.dur * 0.3), out = machine ? 0.12 : 0.45;
+    const out = machine ? 0.05 : 0.75;
     for (let i = 0; i < n; i++) {
-      const t = i / CONTROL_RATE - b.start;
+      const t = i / CONTROL_RATE - b.start, u = t / b.dur;
       if (t < 0 || t > b.dur + out) continue;
-      const pulse = machine ? 1 : 1 - 0.2 * (0.5 - 0.5 * Math.cos((6.283 * 2 * t) / b.dur));
-      breath[i] = ease(t / swellIn) * (1 - ease((t - (b.dur - (machine ? 0 : 0.25))) / (out + (machine ? 0 : 0.25)))) * pulse
-        * (machine ? 1 : 1 + 0.06 * rough(t));
+      if (machine) {
+        // It has no lungs. It winds a small bellows up, tooth by tooth, holds it as long as it can, and lets go.
+        const teeth = 9, x = clamp(u / 0.62, 0, 1) * teeth, tooth = Math.floor(x);
+        breath[i] = Math.min(1, (tooth + ease((x - tooth) * 4)) / teeth) * (1 - ease((u - 0.97) / 0.05)) * (1 + 0.08 * rough(t));
+      } else {
+        // Drawn in, a catch, and then kept. It trembles with the effort of keeping still, and is never let out.
+        const drawn = clamp(u / 0.46, 0, 1) ** 1.6;
+        breath[i] = drawn * (1 - 0.72 * ease((u - 0.46) / 0.07)) * (1 - ease((t - b.dur + 0.35) / (out + 0.35)))
+          * (1 + 0.1 * rough(t) + 0.1 * swell(t));
+        // Under it, twice, something slow and very large: two beats of a heart.
+        for (const at of [0.36, 0.8]) for (const [d, g] of [[0, 0.75], [0.27, 0.45]]) {
+          const x = (t - at * b.dur - d) / 0.085;
+          if (Math.abs(x) < 3) sub[i] += g * Math.exp(-x * x);
+        }
+      }
     }
   }
-  amp[n - 1] = air[n - 1] = breath[n - 1] = 0;
-  return { timeline, spans, freq, amp, air, bright, breath, seconds: (n - 1) / CONTROL_RATE, hz };
+  for (const c of [amp, air, breath, sub]) { c[0] = 0; for (let i = 0; i < 20; i++) c[n - 1 - i] *= i / 20; }
+  return { timeline, spans, freq, amp, air, bright, breath, f1, f2, sub, send, pan, loose, seconds: (n - 1) / CONTROL_RATE, hz };
 }
 
 // Water: a long dark tail. High sound dies first, and the seabed and the surface answer a few times before it blurs.
@@ -254,24 +297,24 @@ export function shipLevel(ship) {
 
 // Loudness trims, set from tools/listen.mjs so that no voice or register jumps out (K-weighted, dry and wet together).
 const TRIM = {
-  deep: { low: 0.89, mid: 0.76, high: 0.53 },
-  tape: { low: 0.56, mid: 0.56, high: 0.33 },
-  you:  { low: 0.77, mid: 0.87, high: 0.54 },
+  deep: { low: 0.59, mid: 0.52, high: 0.45 },
+  tape: { low: 0.37, mid: 0.36, high: 0.25 },
+  you:  { low: 0.98, mid: 0.83, high: 0.6 },
 };
 
-// Harmonic recipes. In the low register the fundamental is weak on purpose: a laptop cannot make 82 Hz,
-// but the ear rebuilds it from harmonics three to ten.
-const SPECTRA = {
-  deep: {
-    low:  { core: [0.5, 0.8, 1, 0.95, 0.75, 0.5, 0.3, 0.16], throat: [0, 0, 0.3, 0.6, 0.9, 1, 1, 0.9, 0.75, 0.6, 0.45, 0.33, 0.24, 0.17, 0.12, 0.08] },
-    mid:  { core: [1, 0.62, 0.58, 0.24, 0.16, 0.05], throat: [0, 0.2, 0.9, 0.9, 0.95, 0.55, 0.36, 0.22, 0.13, 0.07] },
-    high: { core: [1, 0.36, 0.13, 0.05], throat: [0, 0.7, 1, 0.6, 0.3, 0.14, 0.06] },
-  },
-  you: {
-    low:  [0.6, 0.45, 1, 0.6, 0.85, 0.52, 0.62, 0.4, 0.44, 0.28, 0.3, 0.18, 0.2, 0.1, 0.13],
-    mid:  [1, 0.22, 0.6, 0.15, 0.36, 0.1, 0.2, 0.06, 0.1],
-    high: [1, 0.2, 0.38, 0.1, 0.14, 0.04],
-  },
+// What the singer's folds make before the body shapes it. `core` is always there; `edge` comes and goes as the mouth opens.
+// In the low register the fundamental is weak on purpose: a laptop cannot make 82 Hz, but the ear rebuilds it from harmonics
+// three to ten. Kept dark: a voice rich in harmonics all the way up is what a synthesizer does.
+const FOLDS = {
+  low:  { core: [0.5, 0.8, 1, 0.95, 0.75, 0.5, 0.3, 0.16], edge: [0, 0, 0.3, 0.6, 0.9, 1, 1, 0.9, 0.75, 0.6, 0.45, 0.33, 0.24, 0.17, 0.12, 0.08] },
+  mid:  { core: [1, 0.55, 0.32, 0.1, 0.05], edge: [0, 0.2, 0.9, 0.9, 0.95, 0.55, 0.36, 0.22, 0.13, 0.07] },
+  high: { core: [1, 0.25, 0.07], edge: [0, 0.7, 1, 0.6, 0.3, 0.14, 0.06] },
+};
+// The keyer is a reed in a tin horn: mostly odd harmonics, and no real bottom.
+const REED = {
+  low:  [0.6, 0.45, 1, 0.6, 0.85, 0.52, 0.62, 0.4, 0.44, 0.28, 0.3, 0.18, 0.2, 0.1, 0.13],
+  mid:  [0.7, 0.16, 1, 0.16, 0.6, 0.1, 0.3, 0.05, 0.12],
+  high: [1, 0.12, 0.45, 0.06, 0.14],
 };
 
 const dB = x => 10 ** (x / 20);
@@ -309,6 +352,7 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
     s.buffer = noise; s.loop = true; s.playbackRate.value = rate;
     return s;
   };
+  const vary = (x, by = 0.08) => x * (1 - by + rng() * 2 * by);
   const startNoise = (s, t) => s.start(t, rng() * (noise.duration - 0.5));
   const shaper = f => {
     const n = 4097, c = new Float32Array(n);
@@ -390,56 +434,91 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
     let tail = 6.6;
 
     if (voice === 'you') {
-      // The keyer: one valve oscillator, a little mains ripple, a small horn lowered into the same sea.
-      const o = osc(wave('you' + register, SPECTRA.you[register]), 0);
+      // The keyer: one reedy oscillator, mains ripple, and a tin horn the size of a hand lowered into the same sea.
+      const o = osc(wave('you' + register, REED[register]), 0);
       const key = driven(curves.amp);
-      const ripple = ctx.createOscillator(), depth = gain(0.05), am = gain(0.95);
+      const ripple = ctx.createOscillator(), depth = gain(0.02), am = gain(0.98);
       ripple.frequency.value = 100;
       chain(ripple, depth, am.gain);
       sources.push(ripple);
-      const horn = filter('highpass', 150, -3);
-      const valve = shaper(x => (Math.tanh(1.9 * x + 0.35) - Math.tanh(0.35)) / 1.15);
+      const horn = filter('highpass', 160, -3);
+      const valve = shaper(x => (Math.tanh(1.5 * x + 0.3) - Math.tanh(0.3)) / 1.05);
       chain(o, gain(0.6), valve, filter('highpass', 30), am, key, horn);
-      chain(horn, filter('peaking', 900, 1.4, 6), filter('lowpass', 2900, -3), gain(0.3), level);
-      if (hasBreath) {
-        chain(breathNoise, filter('bandpass', 1250, 1.1), breathGain, gain(0.34), level);
-        sources.push(breathNoise);
+      chain(horn, filter('peaking', 1200, 1.3, 6), filter('lowpass', 2500, -3), gain(0.3), level);
+      // A relay closes for every stroke and opens after it.
+      const relay = gain(0.6 / TRIM.you[register], horn);
+      for (const p of curves.spans) {
+        burst(relay, t + p.t0, { dur: 0.05, f: vary(1050), q: 2.2, g: 0.5, a: 0.003 });
+        burst(relay, t + p.t1 + 0.012, { dur: 0.045, f: vary(760), q: 2.2, g: 0.4, a: 0.003 });
       }
-      level.connect(gain(0.8, out));
-      level.connect(gain(0.36, songWater().input));
+      if (hasBreath) {
+        chain(breathNoise, filter('bandpass', 880, 1.6), breathGain, gain(0.42 / TRIM.you[register]), horn);
+        sources.push(breathNoise);
+        const b = timeline.segments.find(x => x.breath);
+        for (let i = 0; i < 9; i++) burst(relay, t + b.start + b.dur * 0.62 * i / 9, { dur: 0.035, f: vary(900), q: 3, g: 0.16, a: 0.003 });
+        burst(relay, t + b.start + b.dur, { dur: 0.05, f: 700, q: 2.2, g: 0.4, a: 0.003 });
+      }
+      level.connect(gain(0.86, out));
+      level.connect(gain(0.24, songWater().input));
     } else {
-      // The singer. A warm core, a slightly slack twin beside it, and a throat that opens and closes.
-      const spec = SPECTRA.deep[register], voiced = driven(curves.amp);
-      osc(wave('core' + register, spec.core), 0).connect(gain(0.62, voiced));
-      osc(wave('core' + register, spec.core), -5).connect(gain(0.22, voiced));
-      const throat = driven(curves.bright);
-      osc(wave('throat' + register, spec.throat), 2).connect(throat);
-      throat.connect(gain(register === 'low' ? 0.4 : 0.2, voiced));
-      // Size: broad resonances that belong to the body, not to the note.
-      const body = gain(1);
-      const chest = chain(body, filter('peaking', 150, 1, 3), filter('peaking', 330, 1.2, 3.5), filter('peaking', 720, 1.3, 3), filter('peaking', 1500, 1.5, -3));
-      voiced.connect(body);
-      const airNoise = noiseSource(0.8), airBand = filter('bandpass', 0, 0.9), airGain = driven(curves.air);
-      pitch.connect(gain(register === 'low' ? 6 : register === 'mid' ? 3.4 : 2, airBand.frequency));
-      chain(airNoise, airBand, airGain, gain(0.075), body);
+      // The singer. A pair of folds, one a little slack, and air dragged between them; then a throat that is always moving.
+      const voiced = driven(curves.amp), folds = gain(1);
+      const core = wave('core' + register, FOLDS[register].core), twin = osc(core, 0);
+      osc(core, 0).connect(gain(0.62, folds));
+      twin.connect(gain(0.24, folds));
+      control(curves.loose).connect(twin.detune);
+      const edge = driven(curves.bright);
+      osc(wave('edge' + register, FOLDS[register].edge), 2).connect(edge);
+      edge.connect(gain({ low: 0.4, mid: 0.38, high: 0.42 }[register], folds));
+      folds.connect(voiced);
+      // The body: fixed bones, and two resonances that travel as the mouth opens and shuts. The same ones at every register.
+      const mouth = gain(1), body = gain(1);
+      const f1 = control(curves.f1), f2 = control(curves.f2);
+      const moving = (track, q, dB) => { const f = filter('peaking', 0, q, dB); track.connect(f.frequency); return f; };
+      chain(voiced, mouth, moving(f1, 1, 5), moving(f2, 1.8, 10), filter('peaking', 1500, 1.5, -3), body);
+      const resonance = (track, q, g, times, from) => {
+        const f = filter('bandpass', 0, q);
+        track.connect(times === 1 ? f.frequency : gain(times, f.frequency));
+        chain(from, f, gain(g), body);
+      };
+      // The air is chopped by the folds, so it belongs to the note instead of lying on top of it.
+      const airNoise = noiseSource(0.8), chopped = gain(0.5), airGain = driven(curves.air);
+      folds.connect(gain(0.7, chopped.gain));
+      chain(airNoise, filter('highpass', 220, -3), filter('lowpass', 2600, -3), chopped, airGain, gain(0.24), mouth);
       sources.push(airNoise);
-      if (hasBreath) {
-        chain(breathNoise, filter('bandpass', 420, 0.55), breathGain);
-        chain(breathNoise, filter('bandpass', 1150, 0.7), gain(0.6), breathGain);
-        chain(breathGain, filter('lowpass', 1500, -3), gain(0.5 * TRIM.deep.mid / TRIM.deep[register]), level); // the same breath in every register
+      // The water it moves: pressure, not a note. This is most of its size, the same at every register.
+      // It goes past the echo: a rumble that hung in the water would fill the silences, and turn the animal into a ship.
+      const deepNoise = noiseSource(0.5);
+      chain(deepNoise, filter('lowpass', 58, 1), filter('highpass', 24, -3), driven(curves.sub), gain(voice === 'tape' ? 0 : (register === 'low' ? 0.42 : 0.65) * (1 - 0.5 * d)), out);
+      sources.push(deepNoise);
+      if (hasBreath) { // the same breath, through the same throat, in every register
+        // narrower than the singing voice, so that it is a hollow being filled and not a wind
+        const hollow = gain(3.7 * TRIM.deep.mid / TRIM.deep[register]);
+        chain(breathNoise, filter('highpass', 130, -3), filter('lowpass', 2300, -3), breathGain, hollow);
+        resonance(f1, 3, 0.8, 1, hollow);
+        resonance(f2, 4, 1.1, 1, hollow);
+        resonance(f2, 4, 0.6, 1.9, hollow);
         sources.push(breathNoise);
       }
-      const far = filter('lowpass', 4200 - 2900 * d, -3);
-      chain(chest, far, gain(0.34), level);
+      // It is never quite still: the echo off its own back slides against the voice, and it turns as it sings.
+      const back = ctx.createDelay(0.05), roll = ctx.createOscillator();
+      back.delayTime.value = 0.0062;
+      roll.frequency.value = 0.09 + 0.05 * rng();
+      chain(roll, gain(0.0016), back.delayTime);
+      sources.push(roll);
+      const far = filter('lowpass', 4400 - 2900 * d, -3);
+      body.connect(far);
+      chain(body, back, gain(0.2), far);
+      chain(far, gain(0.34 * (1.1 - 0.3 * d)), level);
 
       if (voice === 'tape') {
         // The same throat, years ago: its own water, then a tired machine.
         const head = gain(1.5), water = makeWater(head);
         made.push(water);
         level.connect(gain(0.8, head));
-        level.connect(gain(0.3, water.input));
+        level.connect(gain(0.22, water.input));
         const reel = gain(0);
-        chain(head, shaper(x => Math.tanh(1.6 * x) / 1.6), filter('highpass', 230, -3), filter('highpass', 160, -3), filter('peaking', 1300, 0.9, 4), filter('lowpass', 3000, -3), reel, out);
+        chain(head, shaper(x => Math.tanh(1.6 * x) / 1.6), filter('highpass', 230, -3), filter('highpass', 110, -3), filter('peaking', 1300, 0.9, 4), filter('lowpass', 3000, -3), reel, out);
         const hiss = noiseSource();
         chain(hiss, filter('highpass', 1400, -3), filter('lowpass', 6500, -3), gain(0.0065), reel);
         sources.push(hiss);
@@ -449,9 +528,14 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
         reel.gain.setValueAtTime(1, t + seconds);
         reel.gain.linearRampToValueAtTime(0, t + seconds + 1.2);
       } else {
-        level.connect(gain(1 - 0.5 * d, out));
-        // Less echo in the high register: there the old notes ring an octave under the new ones and muddy the end of a rise.
-        level.connect(gain((0.22 + 0.5 * d) * (register === 'high' ? 0.75 : 1), songWater().input));
+        const side = ctx.createStereoPanner();
+        control(curves.pan).connect(side.pan);
+        chain(level, gain(0.95 - 0.55 * d), side, out);
+        // A little less echo under the note itself, or the old notes muddy the end of a glide; most of all in the high register.
+        const clear = 1 - (1 - d) * { low: 0.3, mid: 0.23, high: 0.38 }[register], lingering = driven(curves.send);
+        level.connect(gain((0.2 + 0.58 * d) * clear, songWater().input));
+        level.connect(lingering);
+        lingering.connect(gain((0.3 + 0.6 * d) * clear, songWater().input));
       }
     }
 
@@ -528,8 +612,15 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
     chain(loop(1.2), filter('highpass', 1900, -3), filter('lowpass', 5200, -3), sp, spray);
     src.push(lfo(0.117, 0.25, sp.gain), lfo(0.43, 0.12, sp.gain));
 
-    // The generator, under the floor. Mostly even harmonics of the shaft, a slow beat, a diesel's tick, and the hiss of everything it powers.
-    const hum = layer('hum'), floor = filter('lowpass', 1000, -3), shaft = ctx.createConstantSource();
+    // The stove. It needs no electricity, so it is what is left when the generator goes.
+    const stove = layer('stove'), draught = gain(0.7);
+    chain(loop(0.5), filter('bandpass', 155, 0.8), gain(1.3), draught, stove);
+    chain(loop(0.8), filter('bandpass', 420, 0.7), gain(0.3), draught);
+    src.push(lfo(0.21, 0.16, draught.gain), lfo(0.083, 0.14, draught.gain), lfo(1.7, 0.06, draught.gain));
+
+    // The generator, under the floor, two rooms away. `current` is what it powers (coils, and the hiss of every set in the
+    // room), and goes the instant it fails; `engine` is iron, and has to run down.
+    const hum = layer('hum'), current = gain(1, hum), iron = gain(1, hum), floor = filter('lowpass', 700, -3), shaft = ctx.createConstantSource();
     shaft.offset.value = 1;
     const humOsc = (f, w, g) => {
       const o = ctx.createOscillator();
@@ -539,18 +630,20 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
       chain(o, gain(g), floor);
       src.push(o);
     };
-    const coil = wave('hum', [0.35, 1, 0.16, 0.9, 0.1, 0.68, 0.06, 0.42, 0.03, 0.2]);
+    const coil = wave('hum', [0.4, 1, 0.16, 0.8, 0.1, 0.62, 0.05, 0.32, 0.02, 0.12]);
     humOsc(50, coil, 0.7);
-    humOsc(50.17, coil, 0.3);
-    floor.connect(hum);
+    humOsc(50.11, coil, 0.24);
+    const settle = gain(0.93);
+    chain(floor, settle, current);
+    src.push(lfo(0.19, 0.05, settle.gain));
     const chug = gain(0.5), beat = ctx.createOscillator();
     beat.frequency.value = 0;
     shaft.connect(gain(12.5, beat.frequency));
-    chain(beat, gain(0.4), chug.gain);
-    chain(loop(0.8), filter('bandpass', 230, 1.1), gain(0.8), chug, hum);
-    chain(loop(1), filter('bandpass', 3100, 0.6), gain(0.055), hum);
+    chain(beat, gain(0.45), chug.gain);
+    chain(loop(0.6), filter('bandpass', 190, 0.9), gain(1.15), chug, iron);
+    chain(loop(1), filter('bandpass', 2600, 0.5), gain(0.05), current);
     src.push(shaft, beat);
-    L.shaft = shaft;
+    Object.assign(L, { shaft, current, iron });
 
     // The freighter's screw: four blades, one of them a little bent, over a slow diesel.
     const ship = layer('ship'), blades = gain(0.32), turn = gain(1);
@@ -565,36 +658,89 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
     engine.frequency.value = 38.5;
     chain(engine, gain(0.16), turn);
     src.push(engine);
+    Object.assign(L, { diesel: engine, screw: bladeOsc });
+
+    // For the title and the last page: the same water with nobody in it. Five fixed resonances, tuned to nothing, each coming
+    // and going over half a minute. They never slide, because in this game anything that slides is a word.
+    const coda = layer('coda'), depths = [[61, 0.7, 0.031], [97, 0.75, 0.043], [149, 0.7, 0.027], [233, 0.6, 0.037], [379, 0.4, 0.021]];
+    const still = loop(0.55);
+    for (const [f, g, rate] of depths) {
+      const come = gain(0), tide = ctx.createOscillator();
+      tide.frequency.value = rate;
+      chain(tide, shaper(x => (0.5 + 0.5 * x) ** 3)).connect(come.gain); // away for longer than it is there
+      chain(still, filter('bandpass', f, 5), gain(g * 4.6), come, coda);
+      src.push(tide);
+    }
 
     L.ice = layer('ice');
     for (const x of src) x.buffer ? startNoise(x, t) : x.start(t);
-    room = { L, src, state: { weather: 'calm', hum: 0, ship: null, ice: 0 }, iceNext: t + 2.5, iceLevel: 0 };
+    room = { L, src, state: { weather: 'calm', hum: 0, ship: null, ice: 0, coda: 0 }, iceNext: t + 2.5, iceLevel: 0, stoveNext: t + 1.5, stoveLevel: 0, codaNext: t + 7 };
   }
 
-  const LEVEL = { wind: 0.16, whistle: 0.1, sea: 0.13, spray: 0.03, hum: 0.05, ship: 0.13, ice: 0.12 };
+  const LEVEL = { wind: 0.16, whistle: 0.1, sea: 0.13, spray: 0.03, hum: 0.05, ship: 0.13, ice: 0.12, stove: 0.032, coda: 0.1 };
 
   // Partial: only the keys given change. `ramp` scales how slowly.
   function ambience(partial = {}, { t = ctx.currentTime, ramp = 1 } = {}) {
     const first = !room;
     if (first) buildRoom(t);
     const { L, state } = room, was = { ...state };
-    for (const k of ['weather', 'hum', 'ship', 'ice']) if (partial[k] !== undefined) state[k] = partial[k];
+    for (const k of ['weather', 'hum', 'ship', 'ice', 'coda']) if (partial[k] !== undefined) state[k] = partial[k];
     if (!first && JSON.stringify(was) === JSON.stringify(state)) return; // may be called every frame
     const w = weatherLevels(state.weather, state.ice);
-    const go = (name, x, tc) => L[name].gain.setTargetAtTime(x * LEVEL[name], t, tc * ramp);
+    room.level = room.level || {};
+    const coda = clamp(Number(state.coda) || 0, 0, 1);
+    for (const k of ['sea', 'wind']) w[k] *= 1 - 0.45 * coda;
+    const go = (name, x, tc) => {
+      if (room.level[name] === x * LEVEL[name] && !first) return; // leave whatever it is in the middle of
+      L[name].gain.cancelScheduledValues(t); // anything still to come belongs to the old weather
+      L[name].gain.setTargetAtTime(room.level[name] = x * LEVEL[name], t, tc * ramp);
+    };
     go('wind', w.wind, 1.6); go('sea', w.sea, 1.8); go('whistle', w.whistle, 2.2); go('spray', w.spray, 1.8);
     L.windBand.frequency.setTargetAtTime(w.pitch, t, 2 * ramp);
     go('ice', w.ice, 1.5);
     room.iceLevel = w.ice;
+    room.stoveLevel = w.sea || w.wind ? 1 - 0.8 * coda : 0; // on the last page nobody is sitting by it
+    go('stove', room.stoveLevel, 1.5);
+    go('coda', coda, 4);
+    if (coda > 0 && !room.codaWater) room.codaWater = makeWater(L.coda);
     go('ship', shipLevel(state.ship) ** 1.5, 2.2);
+    if (state.ship) { // a small boat is a small engine going faster, not a large one further off
+      const small = !!state.ship.small;
+      L.diesel.frequency.setTargetAtTime(small ? 71 : 38.5, t, 0.05); L.screw.frequency.setTargetAtTime(small ? 12.5 : 6.4, t, 0.05);
+    }
     const hum = clamp(Number(state.hum) || 0, 0, 1), before = clamp(Number(was.hum) || 0, 0, 1);
     if (hum !== before || partial.hum !== undefined) {
-      // It does not fade, it runs down: the pitch sags as it goes, and then there is a hole where it was.
-      const dying = hum < before;
-      go('hum', hum, dying ? 0.75 : 0.9);
-      const speed = hum > 0 ? 0.86 + 0.14 * hum : 0.25;
-      if (first) L.shaft.offset.setValueAtTime(speed, t); // already running when we walk in
-      else L.shaft.offset.setTargetAtTime(speed, t, (dying ? 1.5 : 0.7) * ramp);
+      const speed = hum > 0 ? 0.86 + 0.14 * hum : 0.3;
+      if (first) { go('hum', hum, 0.9); L.shaft.offset.setValueAtTime(speed, t); } // already running when we walk in
+      else if (hum === 0 && before > 0.15) humStops(t, before);
+      else {
+        if (hum === 0 || before === 0) for (const p of [L.current.gain, L.iron.gain]) { p.cancelScheduledValues(t); p.setTargetAtTime(1, t, 0.05); } // it may be started again before it has finished stopping
+        go('hum', hum, hum < before ? 0.75 : 0.9);
+        L.shaft.offset.setTargetAtTime(speed, t, (hum < before ? 1.5 : 0.7) * ramp);
+      }
+    }
+  }
+
+  // It does not fade. The contactor drops, everything it was powering goes in the same instant, the iron turns over a few more
+  // times, slower, and stops. Then for a moment even the weather is not there; it comes back as the ears do.
+  function humStops(t, was) {
+    room.level.hum = 0;
+    const { L } = room, out = gain(0.75 * Math.sqrt(was), roomBus);
+    L.current.gain.cancelScheduledValues(t);
+    L.current.gain.setTargetAtTime(0, t, 0.018);
+    L.shaft.offset.setTargetAtTime(0.12, t, 0.75);
+    L.iron.gain.cancelScheduledValues(t);
+    L.iron.gain.setTargetAtTime(0.6, t, 0.03);
+    L.iron.gain.setTargetAtTime(0, t + 0.7, 0.13);
+    L.hum.gain.setTargetAtTime(0, t + 1.7, 0.05);
+    burst(out, t, { dur: 0.09, f: 620, q: 1.2, g: 0.34, a: 0.003 });
+    burst(out, t + 0.012, { dur: 0.4, type: 'lowpass', f: 150, q: 1, g: 1, a: 0.006 });
+    burst(out, t + 1.15, { dur: 0.45, type: 'lowpass', f: 115, q: 1, g: 0.6, a: 0.01 });
+    for (const name of ['wind', 'sea', 'stove', 'spray', 'whistle']) {
+      const g = L[name].gain, level = room.level[name];
+      g.cancelScheduledValues(t);
+      g.setTargetAtTime(level * 0.22, t, 0.12);
+      g.setTargetAtTime(level, t + 3.6, 2.4);
     }
   }
 
@@ -605,6 +751,21 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
       const t = Math.max(room.iceNext, ctx.currentTime + 0.02);
       if (room.iceLevel > 0.02) iceEvent(t, room.L.ice);
       room.iceNext = t + 2.5 + rng() * 8 / Math.max(0.25, room.iceLevel);
+    }
+    while (room.stoveNext < until) { // a stick settling: one soft tick, sometimes three
+      const t = Math.max(room.stoveNext, ctx.currentTime + 0.02);
+      if (room.stoveLevel) for (let i = 0, at = t, n = rng() < 0.3 ? 3 : 1; i < n; i++, at += 0.05 + rng() * 0.16) {
+        burst(room.L.stove, at, { dur: 0.03 + rng() * 0.03, f: 260 + rng() * 420, q: 1.4, g: 1.2 + rng() * 2.6, a: 0.004 });
+      }
+      room.stoveNext = t + 2.5 + rng() ** 2 * 11;
+    }
+    while (room.codaNext < until) { // one far thing at a time, and a long wait after it
+      const t = Math.max(room.codaNext, ctx.currentTime + 0.02);
+      if (room.codaWater && clamp(Number(room.state.coda) || 0, 0, 1) > 0.02) {
+        if (rng() < 0.6) burst(room.codaWater.input, t, { dur: 0.7, type: 'lowpass', f: 130 + rng() * 90, q: 1, g: 5, a: 0.02 });
+        else burst(room.codaWater.input, t, { dur: 0.09, f: 850 + rng() * 500, q: 5, g: 3, a: 0.006 });
+      }
+      room.codaNext = t + 11 + rng() * 15;
     }
   }
   function iceEvent(t, out) {
@@ -658,8 +819,6 @@ export function createEngine(ctx, { seed = 1, water = true } = {}) {
     startNoise(n, t);
     n.stop(t + points[points.length - 1][0] + 0.02);
   }
-  const vary = (x, by = 0.08) => x * (1 - by + rng() * 2 * by);
-
   // Each returns how long it sounds. `o` may carry dur (winch, pen) or count (teletype).
   const SFX = {
     pen(out, t, o) { // a nib on cream paper
@@ -890,7 +1049,7 @@ export function createSynth() {
   }
 
   function ambience(partial = {}) {
-    for (const k of ['weather', 'hum', 'ship', 'ice']) if (partial[k] !== undefined) mood[k] = partial[k];
+    for (const k of ['weather', 'hum', 'ship', 'ice', 'coda']) if (partial[k] !== undefined) mood[k] = partial[k];
     if (engine) engine.ambience(partial);
   }
 
@@ -902,7 +1061,7 @@ export function createSynth() {
       current?.finish(false);
       if (engine) {
         if (!wasSinging) engine.stopSong();
-        if (all) { engine.stopSfx(); ambience({ weather: null, hum: 0, ship: null, ice: 0 }); }
+        if (all) { engine.stopSfx(); ambience({ weather: null, hum: 0, ship: null, ice: 0, coda: 0 }); }
       }
     },
     ambience,

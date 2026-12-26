@@ -26,7 +26,7 @@ export function createHarness(game) {
     if (s.weather !== 'storm') o.push(s.moon > .5 ? 'the moon out, bright on the water' : s.moon > .25 ? 'some moon' : 'no moon to speak of');
     if (s.dawn > .4) o.push('grey daylight'); else if (s.dawn > .05) o.push('a paler line low in the south-east');
     if (s.ice > .5) o.push('ice round the legs');
-    if (s.ship) o.push(s.ship.kind === 'boat' ? 'a small boat with one lamp, close in' : `a long ship lit from end to end, ${s.ship.x < .3 ? 'coming up on the left' : s.ship.x > .8 ? 'going away on the right' : 'passing in front of you'}`);
+    if (s.ship) o.push(s.ship.tow ? 'a small boat, and on a rope behind it a long ship, passing together' : s.ship.kind === 'boat' ? (s.ship.x > .8 ? 'one small light, a long way out' : 'a small boat with one lamp, close in') : `a long ship lit from end to end, ${s.ship.x < .3 ? 'coming up on the left' : s.ship.x > .8 ? 'going away on the right' : 'passing in front of you'}`);
     else o.push('no ships');
     if (s.surfaced) o.push('a long grey back in the water by the landing');
     if (s.lampDepth && s.lampOn) o.push('your lamp glowing green under the water');
@@ -101,7 +101,7 @@ ${v.winch.items.length ? `  winch ${v.winch.items.join('|')}|up     put somethin
         return ev.join('\n') + '\n' + asks();
       }
       case 'sing': case 's': {
-        if (!v.canSing) return idle(v.prompt.kind === 'end' ? 'It is over.' : v.prompt.kind === 'advance' ? 'Not now. The pen is still moving.' : 'Not just yet.');
+        if (!v.canSing) return idle(v.prompt.kind === 'end' ? 'It is over.' : v.prompt.kind === 'advance' ? 'Not yet. There is more on the strip to come first.' : 'Not just yet.');
         let register = 'mid', open = false; const words = [];
         for (const a of args.join(' ').replace(/\?/g, ' ? ').replace(/,/g, ' ').split(/\s+/).filter(Boolean)) {
           if (a === '?' || a === '~') open = true; else if (Object.hasOwn(REG, a.toLowerCase())) register = REG[a.toLowerCase()];
@@ -131,7 +131,10 @@ ${v.winch.items.length ? `  winch ${v.winch.items.join('|')}|up     put somethin
       case 'desk': case 'window': case 'sounder': case 'status':
         return `Night ${v.night}, ${v.clock}.\nWindow: ${window_(v.scene)}.\nSounder: ${sounder(v.echoes)}.\nGauge: ${gauge(v.scene.hum)}.\nCable load: ${load(v.scene.strain)}.${v.winch.items.length ? `\nWinch: ${v.winch.item ? `${v.winch.item} lowered${v.winch.item === 'lamp' ? (v.winch.lampOn ? ', lit' : ', switched off') : ''}` : 'wound in'}; on the hooks: ${v.winch.items.join(', ')}.` : ''}\n${asks()}`;
       case 'winch': { if (args[0] === 'lamp' && ['on', 'off'].includes(args[1])) return run(`lamp ${args[1]}`);
-        const i = (args[0] || '').toLowerCase(), item = ['up', 'raise', 'none', 'in'].includes(i) ? null : i; return (v.winch.available && (item === null || v.winch.items.includes(item)) && act({ type: 'winch', item })) || idle('The winch cannot do that just now.'); }
+        const said = args.map(a => a.toLowerCase()).filter(a => !['the', 'down', 'iron', 'of', 'lower', 'a'].includes(a)), i = said[0] || '';
+        if (!i) return idle(v.winch.items.length ? `Put what down? On the hooks: ${v.winch.items.join(', ')}.` : 'There is nothing to put on the winch.');
+        const item = ['up', 'raise', 'none', 'in'].includes(i) ? null : ['crate', 'herring', 'fish', 'box'].includes(i) ? 'herring' : i; // it is a crate, and it is of herring
+        if (item === v.winch.item && v.winch.available) return idle(item ? 'It is already down there.' : 'The winch is wound in already.'); return (v.winch.available && (item === null || v.winch.items.includes(item)) && act({ type: 'winch', item })) || idle('The winch cannot do that just now.'); }
       case 'lamp': return (['on', 'off'].includes(args[0]) && act({ type: 'lamp', on: args[0] === 'on' })) || idle('The switch does nothing just now. The lamp has to be down on the winch, and the switch is either on or off.');
       case 'restart': return act({ type: 'restartGenerator' }) || idle('The generator does not need you.');
       case 'wire': case 'hint': return act({ type: 'hint' }) || idle('Anders has nothing to add just now.');

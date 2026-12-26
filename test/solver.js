@@ -3,8 +3,8 @@ import { BEATS } from '../src/core/script.js';
 import { line } from '../src/core/grammar.js';
 import { WORDS, mirror } from '../src/core/lexicon.js';
 
-export const ANSWERS = { n1_breath: 'ME', n1_finish: 'YOU GO', bell: 'SILENT', boat: 'NO', side: 'SOFT', n2_below: 'BELOW', n2_dark: 'DARK', n3_low: '_HARD STRANGER GO', n3_warn: '^STRANGER COME', n4_bring: 'ME HUNGER',
-  n4_name: 'SMALL KIN', n4_friend: 'BIG KIN', n5_storm: 'YOU LETGO', n5_hold: 'YOU HOLD', n5_long: 'ME COLD', n6_still: 'SILENT', n7_question: '^SMALL KIN SILENT' };
+export const ANSWERS = { n1_breath: 'ME', n1_finish: 'YOU GO', bell: 'SILENT', seal: 'SOUND', boat: 'NO', side: 'SOFT', n2_below: 'BELOW', n2_dark: 'DARK', n3_low: '_HARD STRANGER GO', n3_warn: '^STRANGER COME', n4_bring: 'ME HUNGER',
+  n4_name: 'SMALL KIN', n4_friend: 'BIG KIN', n5_storm: 'YOU LETGO', n5_hold: 'YOU ABOVE', n5_long: 'ME COLD', n6_still: 'SILENT', n7_question: '^SMALL KIN SILENT' };
 const WINCH = { n2_lamp: 'lamp', n3_bell: 'bell', n4_hunger: 'herring', n5_warm: 'lamp' };
 
 export const ENDING_SONGS = { lie: ['YES', '^SMALL KIN SOUND', '^ME SOUND', 'SOUND', '^ME WARM'], truth: ['^SMALL KIN SILENT', 'SILENT', 'NO', '^ME SILENT', '^ME NO SOUND', 'DARK', '^HARD SILENT'],

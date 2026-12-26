@@ -7,14 +7,14 @@
 //   { page }                            a page of Tove's log comes to hand
 //   { clock }  { vocab }  { items }     time; words it may use in free talk; what the winch may carry
 //   { allow: 'turn' }                   from here on the paper can be turned over
-//   { last }                            in an ending: one more thing the player may sing, which changes nothing
+//   { last }                            in an ending: one more thing the player may sing before six (see `once`)
 //   { quote }                           the singer sings back something the player once sent (see `keep` on a reply)
 //   { reply }  { act }  { free }        the player's turn
 // `if` on any step decides, when the step is reached, whether it happens.
 //
 // A reply is judged by what it means (accept), never by its spelling. A miss gets a true answer from the singer,
 // then the next piece of evidence, then the question again. Nothing here ever says what a shape means.
-import { says, deniesKin } from './grammar.js';
+import { says, denies } from './grammar.js';
 
 const n = (text, more) => ({ who: 'narration', text, ...more });
 const a = (text, more) => ({ who: 'anders', text, ...more });
@@ -92,11 +92,11 @@ export function classify(m) {
   const has = q => says(m, q), later = m.tense !== 'before';
   const S = ['station', null];
   // "no: me, small kin" is not a yes with a cough in front of it
-  if (deniesKin(m) && m.clauses.some(c => c.preds.length)) return 'confession';
+  if (denies(m)) return 'confession';
   const bare = m.clauses.every(c => !c.subj.length || (!c.preds.length && c.subj.length === 1 && !['ME', 'YOU', 'KIN'].includes(c.subj[0].head)));        // it only finishes the sentence, so the sentence's own time holds
   const ahead = m.tense === 'notyet' || (bare && m.tense === 'now');
-  if (has({ who: 'station', p: 'STRANGER' }) || has({ who: S, p: 'KIN', neg: true }) || (has({ who: null, p: 'STRANGER' }) && later)) return 'confession';
-  if (has({ who: 'calf', p: ['SILENT', 'BELOW', 'COLD', 'DARK'] }) || (m.tense !== 'notyet' && m.clauses.some(c => !c.preds.length && c.subj.some(x => x.ref === 'calf')))) return 'confession';
+  if (has({ who: null, p: 'STRANGER' }) && later) return 'confession';
+  if (has({ who: 'calf', p: ['SILENT', 'BELOW', 'COLD', 'DARK'] }) || m.clauses.some(c => c.subj.some(x => x.ref === 'calf' && x.place)) || (m.tense !== 'notyet' && m.clauses.some(c => !c.preds.length && c.subj.some(x => x.ref === 'calf')))) return 'confession';
   if (later && (has({ p: 'LETGO', who: ['deep', 'station', null] }) || has({ who: ['deep', 'station', null], p: 'HOLD', neg: true }) || has({ who: 'deep', p: 'GO' }))) return 'letgo';
   if (later && has({ p: 'HOLD', who: ['deep', 'station', null] })) return 'hold';
   if (later && has({ p: ['COME', 'ABOVE'], who: ['deep', null] })) return 'invitation';
@@ -104,7 +104,9 @@ export function classify(m) {
   if (later && (has({ who: S, p: 'GO' }) || (m.tense === 'notyet' && (has({ who: S, p: 'BIG' }) || m.clauses.some(c => c.subj.some(x => x.ref === 'deep' && x.head === 'KIN' && !c.preds.length)))))) return 'leaving';
   if (ahead && (has({ who: [...S, 'bell'], p: ['SILENT', 'DARK', 'COLD'] }) || has({ who: S, p: ['SOUND', 'WARM'], neg: true }))) return 'truth';
   if (m.bare) return m.particle === 'NO' ? 'truth' : 'lie';
-  if (later && (m.clauses.some(c => c.preds.some(q => q.p === 'KIN' && !q.neg) && c.subj.every(x => ['station', 'deep'].includes(x.ref))) || m.words.every(x => x === 'KIN'))) return 'kin';
+  // "no, small kin sound": no to what was asked, and then what was asked
+  if (later && m.particle === 'NO' && has({ who: S, p: ['SOUND', 'WARM'] })) return 'truth';
+  if (later && (m.clauses.some(c => c.preds.some(q => (q.p === 'KIN' || (q.p === 'SOUND' && q.obj?.head === 'KIN')) && !q.neg) && c.subj.every(x => ['station', 'deep'].includes(x.ref))) || m.words.every(x => x === 'KIN'))) return 'kin';
   if (ahead && has({ who: S, p: ['SOUND', 'WARM', 'LIGHT'] })) return 'lie';
   if (ahead && m.particle === 'NO' && has({ who: S, p: 'SILENT', neg: true })) return 'lie';
   return null;
@@ -175,17 +177,21 @@ export const BEATS = [
   n('It stays long enough for you to be sure of it. Then it slides out over the edge a second time, and this time the pen draws the front of a line and no more.', { echo: AWAY }),
   s('ME ~'),
   { reply: { note: 'Nothing on the sounder but the small mark. The line has been left flat.', ask: ['ME ~'],
-    accept: m => !m.open && m.clauses.length === 1 && m.clauses[0].preds.every(q => q.p === 'GO') && says(m, { who: IT, p: 'GO' }) && 'yes',
+    accept: m => !m.open && m.clauses.length === 1 && m.clauses[0].preds.every(q => q.p === 'GO') && (says(m, { who: IT, p: 'GO' }) ? 'yes' : says(m, { who: 'station', p: 'GO' }) && 'me'),
     near: [
       { if: m => says(m, { who: 'deep', p: 'COME' }), always: true, do: [s('ME COME', BACK(.2, .56)), n('It is back almost before your keys have stopped. It looks the station over, finds nothing the matter, and slides out over the edge again.', { echo: AWAY })] },
       { if: m => says(m, { who: 'deep', p: 'SOUND' }), do: [s('ME SOUND'), n('It seems to have no quarrel with that. The sounder is still empty.')] },
-      { if: m => says(m, { who: 'station', p: 'GO' }), do: [n('It comes back at once and goes round the legs of the station, all four of them.', { echo: BACK(.14, .5) }), s('YOU SOUND'), n('Then it is off the edge of the paper again.', { echo: AWAY })] },
     ],
     evidence: [
       [s('ME COME', BACK(.24, .66)), s('ME GO', at(.24, .95)), n('And over the edge.', { echo: AWAY })],
       [n('You run the sounder paper back and lay it beside the strip. There is a place where the large mark comes in, and a place where it goes over the edge, and a long place where it does neither. The pen was drawing at all three.')],
       [s('ME COME', BACK(.3, .7)), n('It waits a moment, where you can see it.'), s('ME GO', at(.3, .95)), n('Then you cannot.', { echo: AWAY })],
     ] } },
+  // sung in its own words, and so, from the station, about the station: it comes to see, and then says which of the two of them it was
+  { if: tag('me'), ...n('It is back at once, a good deal faster than it left, and goes round the legs of the station. All four are where they were.', { echo: BACK(.14, .5) }) },
+  { if: tag('me'), ...s('YOU GO ~') },
+  { if: tag('me'), ...s('YOU SOUND') },
+  { if: tag('me'), ...n('Then it slides out over the edge a third time.', { echo: AWAY }) },
   s('ME GO'),
   n('It draws that from wherever it is.'),
   s('ME COME', BACK(.12, .5)),
@@ -344,12 +350,16 @@ export const BEATS = [
   s('HARD SOUND SOUND'),
   n('The mark has gone in behind the legs, and keeps the station between itself and the noise.'),
   s('HARD STRANGER GO', null, { scene: { ship: { kind: 'freighter', x: .92 } }, echo: { ship: { kind: 'ship', depth: .02, x: .92, size: .8 } } }),
-  n('The last of her lights goes under the edge of the sea.', { scene: { ship: null }, echo: { ship: null } }),
+  n('The last of her lights goes under the edge of the sea, and her mark goes off the edge of the sounder.', { scene: { ship: null, engine: true }, echo: { ship: null } }),
+  s('STRANGER GO'),
+  n('The cups have not stopped. You can hear her engine in the floor for ten minutes after there is nothing left of her to look at.'),
+  s('STRANGER SOUND'),
 ], hints: [] },
 
 { id: 'n3_low', night: 3, title: 'Empty', steps: [
   clock('23:05'),
-  n('Nothing out there now but the moon. The pen drops to the bottom edge of the paper, where you have not seen it go before, and draws there, small and dark.'),
+  { scene: { engine: false } },
+  n('Nothing out there now but the moon, and nothing in the floor but your own generator. The pen drops to the bottom edge of the paper, where you have not seen it go before, and draws there, small and dark.'),
   s('_HARD STRANGER ~'),
   { reply: { note: 'The window is empty. The pen is down at the bottom edge, and has left the line flat.', ask: ['_HARD STRANGER ~'],
     accept: m => wasShip(m) && 'yes',
@@ -362,12 +372,11 @@ export const BEATS = [
     evidence: [
       [s('_HARD STRANGER ABOVE'), n('The window is empty. It was not empty an hour ago.')],
       [s('_LIGHT BELOW'), n('Your lamp has been on its hook since yesterday.')],
-      [n('You lay tonight\'s strip along the desk. At ten to ten, with nothing to see, the pen was at the top. At a quarter past ten it was in the middle. Now it is here.'), s('_HARD STRANGER COME'), s('_HARD STRANGER GO')],
+      [n('You pull tonight\'s strip back across the desk as far as ten to ten, and then forward again, slowly, as far as now.'), s('_HARD STRANGER COME'), s('_HARD STRANGER GO')],
     ] } },
   s('YES'),
   s('_STRANGER COME'),
   s('_STRANGER GO'),
-  s('HARD SILENT'),
   a('I have asked how a hydrophone station saw a ship before the coastguard did. I have been told to stop asking things after ten.'),
 ], hints: [
   'Get the whole evening\'s strip out on the desk, and put your watch next to it.',
@@ -377,48 +386,73 @@ export const BEATS = [
 { id: 'n3_bell', night: 3, title: 'Item two', steps: [
   clock('00:15'),
   a('Since you are up. Item two is an iron bell on a rope. They used to dip it in fog, to tell ships where the rock was. Dunk it, please, and I will tick it.'),
+  n('It hangs by the window with a grey sock tied round the clapper.'),
   { act: { note: 'Anders wants the iron bell put down on the winch.', want: 'winch', accept: x => x.type === 'winch' && x.item === 'bell',
     wrong: [[a('That was not a bell. I heard that it was not a bell.')]] } },
-  n('It goes in sideways.', { past: ['bell'] }),
+  n('It goes down without a sound. You turn the hydrophone up until you can hear the rope getting wet. Nothing from the bell at all.', { past: ['bell'] }),
   s('HARD COME'),
-  n('On the way down the clapper finds the side, once, twice.'),
+  s('SMALL HARD', at(.3, .56)),
+  n('The large mark lays its chin against it, and leans. The bell does not give.'),
+  s('HARD HARD'),
+  a('For the form, I have to hear it ring. Is there something in it?'),
+  n('There is. The sock works loose as you are reading that, and the clapper finds the side, once, twice.'),
   s('HARD SOUND'),
   s('SMALL HARD SOUND'),
   n('Then the rope steadies, and the clapper hangs straight down in the middle and touches nothing. The bell is still there. You can see it on the sounder.'),
   s('HARD ~'),
-  { reply: { id: 'bell', note: 'The bell is hanging on its rope, quite still. The line is flat.', ask: ['HARD ~'],
-    accept: (m, c) => !m.open && (says(m, { who: ['bell', null], p: 'SILENT' }) || says(m, { who: ['bell', null], p: 'SOUND', neg: true }) || (!c.w.winch && says(m, { who: ['bell', null], p: 'GO' }))) && 'yes',
+  { reply: { id: 'bell', note: 'The bell is on its rope, down where you put it. The line is flat.', ask: ['HARD ~'],
+    accept: m => !m.open && (says(m, { who: ['bell', null], p: 'SILENT' }) || says(m, { who: ['bell', null], p: 'SOUND', neg: true })) && 'yes',
     near: [
-      { if: m => says(m, { who: ['bell', null], p: 'SOUND' }), do: [n('The mark comes in close to the bell, and you turn up the hydrophone, and both of you listen to it.'), s('SOUND ~'), s('NO')] },
+      { if: m => says(m, { who: ['bell', null], p: 'SOUND' }), do: [n('The mark comes in close to the bell, and you turn up the hydrophone, and both of you listen to it. The rope drips.'), s('SOUND ~'), s('NO')] },
+      { if: (m, c) => c.w.winch === 'bell' && says(m, { who: ['bell', null], p: 'GO' }), always: true, do: [n('It puts its nose to the bell and pushes, so that the rope leans. Then it lets the rope hang again.'), s('NO'), s('HARD BELOW')] },
+      { if: m => says(m, { who: ['bell', null], p: 'GO' }), do: [s('YES'), n('The bell is up on its hook, dripping. But it is the other thing it was asking you, the thing it asked while the bell was still down there.')] },
       { if: m => says(m, { who: ['bell', null], p: ['BELOW', 'SMALL', 'HARD', 'DARK'] }), do: [s('YES'), n('That was so. It goes on attending to the bell.')] },
     ],
     evidence: [
-      [n('It gives the rope a push. The clapper finds the side again.'), s('HARD SOUND'), n('And hangs.')],
-      [n('You have the strip from after the ore carrier went, when you could hear the kettle again. It drew something about her then.')],
+      [n('It gives the rope a push. The clapper finds the side again.'), s('HARD SOUND'), n('And hangs. The mark of the bell has not moved.')],
+      [n('It goes once round the bell, close to.'), s('HARD BELOW'), n('It stops, and listens to it, with some attention.')],
+      [n('It draws you a pair, waits, and draws another pair. It did this on the night of the thin paper.'), s('COME GO'), s('LIGHT DARK'), s('SOUND ~')],
       [s('ME SOUND'), s('YOU SOUND'), n('It turns to the bell, and holds the line for it, exactly as it did for you.')],
     ] } },
   s('YES'),
   s('HARD SILENT'),
-  n('A third mark, quick, no bigger than a boot, has come to see about the bell.', { echo: { seal: { kind: 'shoal', depth: .3, x: .62, size: .1 } }, world: { seal: true }, past: ['seal'] }),
+  n('A third mark, small and quick, has come to see about the bell.', { echo: { seal: { kind: 'shoal', depth: .3, x: .62, size: .1 } }, world: { seal: true }, past: ['seal'] }),
   s('STRANGER COME'),
+  n('A seal puts its head up by the landing and shouts at you. It has a voice like a saw in a wet plank. You cannot hear the generator over it, and it does not stop.', { echo: { seal: { kind: 'shoal', depth: .02, x: .6, size: .1 } } }),
   s('SMALL SOFT STRANGER'),
-  n('A seal puts its head up by the landing and has a look at you.', { echo: { seal: { kind: 'shoal', depth: .02, x: .6, size: .1 } } }),
-  n('Then the long grey back comes up beside it, and goes on coming up. You could put the seal on it and lose it there.', { scene: { surfaced: 1 }, echo: at(.04, .52) }),
+  s('HARD SILENT'),
+  s('SOFT ~'),
+  { reply: { id: 'seal', note: 'The bell hangs where it was. The seal has a good deal to say. The line is flat.', ask: ['HARD SILENT', 'SOFT ~'],
+    accept: m => !m.open && (says(m, { who: ['seal', 'soft', 'ship', null], p: 'SOUND' }) || says(m, { who: ['seal', 'soft', 'ship', null], p: 'SILENT', neg: true })) && 'yes',
+    near: [
+      { if: m => says(m, { who: ['seal', 'soft', 'ship', null], p: 'SILENT' }), do: [n('It waits, politely, for the seal to draw breath. The seal draws breath and goes on.'), s('NO')] },
+      { if: m => says(m, { who: ['seal', 'soft', 'ship', null], p: 'HARD' }), do: [s('NO'), n('It goes and leans on the bell, which says nothing and does not give.'), s('HARD')] },
+      { if: m => says(m, { who: ['seal', 'soft', 'ship', null], p: ['STRANGER', 'SMALL', 'SOFT', 'ABOVE', 'COME'] }), do: [s('YES'), n('Nobody could dispute it. The seal is still going.')] },
+    ],
+    evidence: [
+      [n('The pencils have begun to walk along the desk.'), s('SOFT STRANGER ABOVE')],
+      [n('It nudges the bell, which rings, once.'), s('HARD SOUND'), n('And is done. Nobody has nudged the seal.'), s('HARD SILENT')],
+      [s('ME SOUND'), s('YOU SOUND'), n('It turns to the seal, and holds the line for it.')],
+    ] } },
+  s('YES'),
+  s('SOFT SOUND SOUND'),
+  n('Then a long grey back comes up beside it, and goes on coming up. You could put the seal on it and lose it there. The seal stops in the middle of a word.', { scene: { surfaced: 1 }, echo: at(.04, .52) }),
   s('ME BIG'),
+  n('It has its head out for the next one, and sings it at the top of its voice. Every cup on the shelf is talking, as they did for the ore carrier.'),
   s('ME SOFT'),
   s('SOFT STRANGER GO', null, { scene: { surfaced: 0 }, echo: { seal: null, singer: { depth: .3, x: .5 } }, world: { seal: false } }),
   { do: 'raise' },
   a('Ticked. They are giving the bell to a museum. Nobody has told the museum.'),
 ], hints: [
   'It is iron, it is on a rope, and it is bell-shaped. Same winch as the lamp, different hook.',
-  'I heard it ring from here. Do you hear it now?',
-  'You have a strip from just after that ore carrier cleared off, when it went quiet again out there. I would see what is on the end of it.'] },
+  'I heard it ring from here. Do you hear it now? It has not gone anywhere, I take it.',
+  'If you have not got the piece you want, you may have to make it out of one you have. You did that last night, with a lamp.'] },
 
 { id: 'n3_warn', night: 3, title: 'The mooring', steps: [
   clock('02:40'),
   a('One real thing. There is a boat coming out to you for the old batteries. Small, wooden seats, iron everything else. Four o\'clock.'),
   a('Skipper rang. He has you on his own sounder from last week and he says something the size of a bus was lying across the mooring. He has a propeller, and it has a back.'),
-  n('It is lying across the mooring now.', { echo: at(.08, .5), soon: ['boat'] }),
+  n('It is lying across the mooring now.', { echo: at(.08, .5) }),
   a('Can you let it know?'),
   n('Outside there is nothing on the water yet.'),
   { reply: { note: 'A small boat, at four o\'clock. It is twenty to three, and the mark is lying across the mooring.', ask: ['YOU ~'], keep: 'boat',
@@ -455,19 +489,20 @@ export const BEATS = [
     ] } },
   { if: tag('small'), ...s('YES') },
   { if: tag('small'), ...s('SMALL STRANGER') },
-  { if: tag('small'), ...n('It comes out from behind the legs. It clears the mooring, but not by very much.') },
+  { if: tag('small'), ...n('It comes out from behind the legs, and has a look at all that empty water, and listens to it. It clears the mooring, but not by very much.') },
   { if: c => c.tag !== 'big', ...s('ME GO', at(.4, .36)) },
   { if: tag('told'), ...n('It clears the mooring without being asked twice.') },
   { if: tag('big'), ...s('ME GO', at(.86, .3)) },
   { if: tag('big'), ...n('It goes right down to the bottom, a long way off, and stays there. Whatever it is expecting, it is not expecting four seats and a lamp.') },
   clock('04:02'),
-  n('At two minutes past four a small boat with one lamp comes round the rock, talking to itself.', { scene: { ship: { kind: 'boat', x: .4 } }, echo: { ship: { kind: 'ship', depth: .02, x: .5, size: .2 } }, soonNot: ['boat'], past: ['boat'] }),
+  n('At two minutes past four a small boat with one lamp comes round the rock, talking to itself, and ties up so close under the window that you cannot hear the kettle.', { scene: { ship: { kind: 'boat', x: .4 } }, echo: { ship: { kind: 'ship', depth: .02, x: .5, size: .2 } }, past: ['boat'] }),
   { if: tag('big'), ...s('BIG ~', at(.5, .4)) },
   { if: tag('big'), ...s('NO') },
   s('SMALL HARD STRANGER ABOVE'),
   n('Forty minutes, eleven batteries. The large mark stays down and to one side the whole time.'),
-  { scene: { ship: null }, echo: { ship: null } },
+  n('By ten to five it is one light, a long way out, and you cannot hear it at all.', { scene: { ship: { kind: 'boat', x: .95 } }, echo: { ship: null } }),
   s('SMALL HARD STRANGER GO', at(.2, .5)),
+  { scene: { ship: null } },
   s('_YOU SOUND'),
   s('_STRANGER COME'),
   s('YES YES'),
@@ -478,7 +513,7 @@ export const BEATS = [
   'You have everything it sang at ten to ten, with nothing in your window, and you have the bell, and that carrier. I would look at what goes in front of which.'] },
 
 { id: 'n3_talk', night: 3, title: 'Small hours', steps: [
-  clock('04:55'),
+  clock('04:56'),
   { vocab: ['SMALL', 'BIG', 'SOFT', 'SILENT'] },
   { free: { note: 'The keys are yours: any height on the paper. When you have had enough, let it go.', end: 'Let it go for the night', every: 2, moments: [
     [n('The moon is low now and very large.', { scene: { moon: .8 } }), s('BIG LIGHT ABOVE')],
@@ -568,6 +603,8 @@ export const BEATS = [
   s('KIN SOUND'),
   n('Then the two go on south, and the one does not.', { echo: { kin1: null, kin2: null, singer: { depth: .25, x: .5 } }, world: { kinNear: false } }),
   s('KIN GO'),
+  n('There is nothing of them on the sounder now, not even at the edge. You can hear them, all the same, for another half an hour.'),
+  s('KIN SOUND'),
   n('It comes back in under the floor, and settles, and sings this at the legs of the station.'),
   s('SMALL KIN'),
   s('SMALL KIN SOUND'),
@@ -580,17 +617,21 @@ export const BEATS = [
     near: [
       { if: m => says(m, { who: SELF, p: 'BIG' }) || calls(m, 'station').includes('BIG'), do: [n('The large mark swims the length of the station. It takes no time at all. It swims its own length, which takes rather longer.'), s('YOU BIG ~'), s('NO')] },
       { if: m => calls(m, 'station').includes('STRANGER'), do: [n('It does not answer straight away.'), s('YOU KIN')] },
-      { if: m => calls(m, 'station').includes('HARD'), do: [s('YES'), s('YOU HARD'), n('It bumps a leg of the station, gently, and the whole room rings. Then it goes on waiting. It had said two things about itself.')] },
+      { if: m => calls(m, 'station').includes('HARD'), do: [s('YES'), s('YOU HARD'), n('It bumps a leg of the station, gently, and the whole room rings. Then it goes on waiting.')] },
       { if: m => calls(m, 'station').includes('SOFT'), do: [n('It bumps a leg of the station, gently, and the whole room rings.'), s('NO'), s('YOU HARD')] },
       { if: m => calls(m, 'station').includes('KIN'), do: [s('YES'), s('YOU KIN'), n('It goes on waiting, as if you had given it half your name.')] },
     ],
     evidence: [
       [s('_SMALL HARD STRANGER ABOVE'), s('_BIG HARD STRANGER ABOVE'), n('One of those took forty minutes over eleven batteries. The other took twenty to go past the window.')],
-      [s('SMALL KIN SOUND'), n('It has drawn that at the station four times tonight, and at nothing else.')],
+      [s('SMALL KIN SOUND'), n('It draws that at the legs of the station. It has not drawn it at anything else.')],
       [n('It rises until the two marks on the sounder lie side by side, its own and the thin one of the station\'s legs. You could fit the one inside the other several times.', { echo: at(.1) }), s('ME BIG'), s('SMALL KIN')],
     ] } },
   s('YES', at(.14)),
   s('YOU SMALL KIN'),
+  n('It goes out until there is only the front half of it on the sounder, as far off as it has been all night, and draws two more from there.', { echo: at(.3, .96) }),
+  s('ME BIG'),
+  s('YOU SMALL'),
+  s('ME COME', at(.25, .5)),
 ], hints: [
   'It drew two of those about itself. I would do them one at a time. She once told me she was five foot one.',
   'Get out last night\'s strip. An ore carrier went by, and then a boat with one lamp. It did not draw those the same.',
@@ -619,10 +660,13 @@ export const BEATS = [
       [n('It swims the whole length of itself past the hydrophone, slowly. It takes most of a minute.')],
     ] } },
   n('It does not go quiet.'),
-  s('YES', at(.08, .5)),
+  s('YES'),
   s('ME BIG KIN'),
+  n('It turns to the south for the next one, where the other two went.'),
+  s('BIG KIN GO'),
+  n('Then it comes up until its mark runs into the mark of the station\'s legs, and stays there.', { echo: at(.08, .5) }),
   s('YOU SMALL KIN'),
-  n('It comes up until its mark runs into the mark of the station\'s legs, and it stays there. In the margin of Tove\'s page, next to friend, there is a question mark in a much newer pen.'),
+  n('In the margin of Tove\'s page, next to friend, there is a question mark in a much newer pen.'),
 ], hints: [
   'I have heard that tape. I always thought she had been rude to it by accident.',
   'She read two pieces as one word. You have met both of them with other company. What was the first one drawn next to?',
@@ -647,7 +691,7 @@ export const BEATS = [
 { id: 'n5_warm', night: 5, title: 'The outfall', steps: [
   clock('20:30'),
   { scene: { weather: 'cloud', moon: .15, ice: .6, strain: .35 }, echo: { singer: { kind: 'singer', depth: .16, x: .56, size: .55 } }, world: { present: true, hungry: false }, soon: ['storm'] },
-  n('Ice on the ladder tonight, and a skin of it on the water round the legs. There is one clear patch, by the pipe where the generator\'s cooling water comes out. Something large is lying in it with every sign of enjoyment.'),
+  n('Ice on the ladder tonight, and a skin of it on the water round the legs. There is one clear patch, by the pipe where the generator\'s cooling water comes out. Something large is lying in it, not doing anything.'),
   s('ME WARM'),
   s('WARM WARM'),
   n('It puts its back up through the ice at the edge, and takes it down again rather quickly.', { scene: { surfaced: 1 }, echo: at(.04) }),
@@ -722,67 +766,82 @@ export const BEATS = [
   'Tell it what I said, or do not. But look at the dial before, and look at it after.',
   'You saw the rope tonight, tight and then slack, and what it drew each time. One of those is what I am asking you for. I am less sure than I was.'] },
 
-{ id: 'n5_hold', night: 5, title: 'Seven tonnes', steps: [
+{ id: 'n5_hold', night: 5, title: 'An hour and a half', steps: [
   clock('00:40'),
-  s('BIG COLD ABOVE'),
-  s('ME HOLD YOU ~'),
-  { reply: { note: 'It is on the cable. The dial says seven. The line is flat.', ask: ['ME HOLD YOU ~'],
+  n('It goes up to breathe every quarter of an hour. You have four nights of sounder paper that say so. Tonight there is one straight line, along the cable, and it has not been up since ten past eleven.'),
+  a('Just under seven here, and steady. I take back what I wired. Do not let it move.'),
+  s('ME HOLD'),
+  n('The mark stirs, and is still again.'),
+  s('ME ABOVE ~'),
+  { reply: { note: 'It has not breathed for an hour and a half. The dial says seven, and there is a red line at ten. The line is flat.', ask: ['ME HOLD', 'ME ABOVE ~'],
     accept: m => {
       if (m.open) return false;
-      if (m.bare) return m.particle === 'YES' && 'yes';
-      return ((says(m, { who: ['deep', 'station', null], p: 'HOLD' })) || (m.particle === 'YES' && !says(m, { who: ['deep', 'station', null], p: 'LETGO' }))) && 'yes';
+      if (m.bare) return m.particle === 'YES' ? 'up' : 'stay';
+      if (says(m, { who: 'station', p: 'HOLD' })) return 'mine';
+      const up = ['ABOVE', 'GO', 'COME', 'LETGO'], stay = ['HOLD', 'BELOW'];
+      if (says(m, { who: IT, p: up })) return m.particle === 'NO' ? 'stay' : 'up';
+      if (says(m, { who: IT, p: stay, neg: true })) return 'up';
+      return (says(m, { who: IT, p: stay }) || says(m, { who: IT, p: up, neg: true })) && 'stay';
     },
     near: [
-      { if: m => (m.bare && m.particle === 'NO') || says(m, { who: ['deep', 'station', null], p: 'LETGO' }) || says(m, { who: IT, p: 'GO' }) || says(m, { p: 'HOLD', neg: true, who: ['deep', null] }),
-        do: [n('It loosens. It does as it is told, this time. The dial goes round to ten like something falling downstairs.', { scene: { strain: 1, hum: .35 }, world: { holding: false } }), s('BIG COLD ABOVE'), n('And it is back, before you have found the keys.', { scene: { strain: .65, hum: .55 }, world: { holding: true } }), s('ME HOLD')] },
-      { if: m => says(m, { who: SELF, p: 'COLD' }), do: [s('YES'), s('COLD ABOVE'), n('The large mark draws itself in closer round the leg. Six and a half.')] },
-      { if: m => says(m, { who: SELF, p: 'WARM' }), do: [s('WARM ~'), n('A window-pane goes, in the store. It heard that too.'), s('BIG COLD ABOVE')] },
+      { if: m => says(m, { who: ['above', 'storm', 'cold', null], p: ['COLD', 'DARK', 'ABOVE', 'SOUND', 'BIG'] }) || m.clauses.some(c => c.subj.some(x => x.ref === 'storm')), do: [s('YES'), n('It can hear what it is like up there. That was not what it asked.')] },
+      { if: m => says(m, { who: 'station', p: ['COLD', 'SOUND', 'ABOVE', 'WARM', 'SMALL'] }), do: [s('YOU SOUND'), n('The dial shakes, and is steadied.')] },
     ],
     evidence: [
-      [n('Its mark and the line of the cable are the same line now. Seven tonnes. Seven tonnes.'), s('ME HOLD')],
-      [a('I do not know what you have said to it, but I have six and a half here. It was nine without.')],
-      [n('It slips, half a metre, and takes a fresh grip. The dial hiccups.'), s('ME LETGO ~'), s('NO')],
+      [n('You unroll the sounder paper to find the last place where the line touches the top. You have to unroll a good deal of it.'), s('ME BELOW')],
+      [a('How long can they stay down? I have asked round the office. Nobody has ever needed to know.')],
+      [n('It slips, half a metre, and takes a fresh grip. The dial hiccups.'), s('ME HOLD')],
     ] } },
-  s('YES', null, { scene: { strain: .55 } }),
-  s('ME HOLD', at(.4, .5)),
-  s('ME HOLD SMALL KIN'),
-  a('Six. Whatever you said, say it again every hour.'),
+  { if: tag('mine'), ...s('YOU HOLD') },
+  { if: c => c.tag !== 'stay', ...s('ME LETGO', at(.3, .5), { world: { holding: false } }) },
+  { if: c => c.tag !== 'stay', ...n('Eight. Nine. The floor leans. You find that you have hold of the desk with both hands, and are not breathing either.', { scene: { strain: .95 } }) },
+  { if: c => c.tag !== 'stay', ...s('ME ABOVE', at(.04, .5)) },
+  { if: c => c.tag !== 'stay', ...n('You hear it through the wall, over the whole of that wind. One breath out, one breath in.') },
+  { if: tag('stay'), ...s('YES') },
+  { if: tag('stay'), ...s('ME HOLD') },
+  { if: tag('stay'), ...n('It stays because you said so. It stays for twenty minutes more, and the line on the sounder begins to shake.') },
+  { if: tag('stay'), ...n('Then it goes up without asking anybody. You hear it come out of the water, through the wall, like a door coming off. The dial stands at nine and a half for as long as it takes to breathe.', { scene: { strain: .95 }, echo: at(.04, .5), world: { holding: false } }) },
+  s('ME COME ME HOLD', at(.42, .5), { world: { holding: true } }),
+  n('Nine. Eight. Seven.', { scene: { strain: .65 } }),
+  a('I had nine and a half for a minute there. I have aged.'),
 ], hints: [
-  'It is asking first. That is more than I did.',
-  'Nine without it, seven with it. I am a dispatcher, not an engineer, but I can do that one.',
-  'I take back what I wired earlier. Put that in the log, I want it noted that I did. Now tell it.'] },
+  'I have never thought about it. What does it do the rest of the time, on your sounder? How often?',
+  'It is asking your leave for something. I would look at where it is, and how long it has been there.',
+  'I said not to let it move. I have been wrong about it once tonight already. It is your cable, and your animal.'] },
 
 { id: 'n5_long', night: 5, title: 'All night', steps: [
   clock('02:50'),
-  n('It does not get worse. It does not get better either. About three you find you have been holding on to the edge of the desk.'),
-  s('ME HOLD'),
+  n('It goes up when it needs to, after that, and each time you both know what it will cost. About three the wind comes down the chimney and puts the stove out.'),
+  s('ME COLD'),
   s('YOU ~'),
-  { reply: { note: 'Nothing to do but sit it out. The line is flat.', ask: ['YOU ~'],
+  { reply: { note: 'The stove will not light again. The line is flat.', ask: ['ME COLD', 'YOU ~'],
     accept: m => {
       if (m.open) return false;
       if (says(m, { who: SELF, p: 'COLD' }) || says(m, { who: SELF, p: 'WARM', neg: true })) return 'cold';
       if (says(m, { who: SELF, p: 'HOLD' })) return 'hold';
-      if (says(m, { who: SELF, p: 'WARM' })) return 'warm';
+      if (says(m, { who: SELF, p: 'WARM' }) || says(m, { who: SELF, p: 'COLD', neg: true })) return 'warm';
       if (says(m, { who: SELF, p: ['SOUND', 'KIN', 'SMALL', 'HUNGER', 'FOOD', 'LIGHT', 'ABOVE', 'DARK'] })) return 'here';
       return m.particle === 'YES' && 'here';
     },
     evidence: [
       [n('The generator coughs, and picks up.'), s('YOU SOUND')],
-      [s('ME COLD'), s('ME HOLD')],
-      [n('The desk is shaking the pen, so that everything it draws tonight looks old.'), s('YOU COLD ~')],
+      [n('You put on the other jumper, over the first one. You can see your breath.'), s('YOU COLD ~')],
+      [n('The desk is shaking the pen, so that everything it draws tonight looks old.'), s('ME COLD')],
     ] } },
-  { if: tag('cold'), ...s('COLD ABOVE') },
-  { if: tag('cold'), ...s('ME HOLD YOU', at(.34, .5)) },
+  { if: tag('cold'), ...s('COLD') },
+  { if: tag('cold'), ...s('ME COME', at(.12, .5)) },
+  { if: tag('cold'), ...n('It brings the cable up with it, and lies along the underside of the floor. There is nothing it can do about a stove. After a while the boards are not quite so cold to stand on.') },
   { if: tag('hold'), ...s('YOU HOLD') },
   { if: tag('hold'), ...s('ME HOLD YOU HOLD') },
   { if: tag('warm'), ...s('YES') },
-  { if: tag('warm'), ...s('YOU WARM ME HOLD') },
+  { if: tag('warm'), ...s('YOU WARM') },
+  { if: tag('warm'), ...n('It sounds easier. You put on the other jumper, quietly, as if it could hear wool.') },
   { if: tag('here'), ...s('YOU SOUND') },
-  { if: tag('here'), ...s('ME HOLD ME HOLD') },
-  n('It says it, or something very like it, about every ten minutes until morning. You have eleven yards of it.'),
+  { if: tag('here'), ...s('ME SOUND YOU SOUND') },
+  n('About every ten minutes until morning it draws one line, and waits until it has had one back. You have eleven yards of that.'),
 ], hints: [
   'It wants to know how you are. So do I, but it asked first.',
-  'You need not be brave on my account. Send it whatever is so.',
+  'You need not be brave on my account. On its account is another matter, and that one is up to you.',
   'What was it like by the outfall, and what was it like up through the ice? Which is it in there?'] },
 
 { id: 'n5_dawn', night: 5, title: 'Easing', steps: [
@@ -791,7 +850,7 @@ export const BEATS = [
   s('LIGHT COME'),
   s('_BIG COLD ABOVE'),
   s('_ME HOLD YOU'),
-  n('The stove went out some time in the night. You can see your breath.'),
+  n('The stove is still out. You can still see your breath.'),
   s('YOU WARM'),
   s('ME LETGO', at(.4, .55), { world: { holding: false, hungry: true } }),
   n('The dial goes to four and stays there. The mark comes away from the cable slowly, and not quite straight. There is a good deal of your paint on it, going by the leg, and a good deal of it on your leg.'),
@@ -809,15 +868,26 @@ export const BEATS = [
       { if: m => says(m, { who: IT, p: ['HOLD', 'WARM'] }), do: [s('YES'), n('It stays as it is, against the leg.')] },
     ],
     evidence: [
-      [n('You have a strip from the night of the bell, when there was a seal by the landing, and then a good deal more than a seal. It drew two short ones about itself.'), s('ME BIG')],
+      [n('You have a strip from the night of the bell, when there was a seal by the landing, and then a good deal more than a seal. It drew one about itself with its head out of the water, and you had to pick up the pencils.'), s('ME BIG')],
       [n('It rolls a little. On the hydrophone there is a long low scrape: your rivets, and whatever it is that rivets do that to.'), s('YOU HARD HARD')],
       [s('SMALL STRANGER GO'), n('Two boots\' length of seal goes past, in a hurry. The large mark does not look up.')],
     ] } },
   { if: tag('soft'), ...s('YES') },
   { if: tag('soft'), ...s('ME SOFT YOU HARD') },
-  { if: tag('soft'), ...n('It does not move off for a while. Nor, you notice, have you put the kettle on.') },
   { if: tag('other'), ...s('YES') },
   { if: tag('other'), ...s('ME SOFT') },
+  n('Its side is against the iron as it sings that, and the iron carries it up through the floor. It is the loudest thing there has ever been in this room. A cup walks off the shelf.'),
+  s('SOFT SOUND SOUND'),
+  clock('08:10'),
+  a('You are about to have traffic. Our friend the ore carrier. She lost her engine at four this morning, and has been going about the place sideways. Somebody is bringing her in.'),
+  n('They go by together, at a walk. In front, on the end of a rope, is the boat that came for your batteries, making a noise like somebody emptying a cutlery drawer. Behind it is the whole length of the other one.', { scene: { ship: { kind: 'freighter', x: .5, engine: false, tow: { kind: 'boat', x: .76 } } }, echo: { ship: { kind: 'ship', depth: .02, x: .45, size: .8 }, boat: { kind: 'ship', depth: .02, x: .76, size: .2 } } }),
+  s('SMALL HARD STRANGER SOUND'),
+  n('You put your hand flat on the floor, where you could feel her last time. Nothing from her at all.'),
+  s('BIG HARD STRANGER SILENT'),
+  s('SMALL HOLD BIG'),
+  a('The skipper would like it known that he is the one at the front.'),
+  s('STRANGER GO', null, { scene: { ship: { kind: 'freighter', x: .9, engine: false, tow: { kind: 'boat', x: .98 } } }, echo: { ship: { kind: 'ship', depth: .02, x: .86, size: .8 }, boat: null } }),
+  { scene: { ship: null }, echo: { ship: null } },
   { page: 'overspec' },
   a('Six other stations on this coast lost their cable last night. I have been asked what is special about yours. I said it was overspecified.'),
   { vocab: ['COLD', 'WARM', 'HOLD', 'LETGO'] },
@@ -937,7 +1007,7 @@ export const BEATS = [
 // ============================== NIGHT SEVEN
 { id: 'n7_orders', night: 7, title: 'Last watch', steps: [
   clock('02:30'),
-  { scene: { weather: 'clear', moon: .6, ice: .6, dawn: 0, hum: .6, strain: .3 }, echo: { singer: { kind: 'singer', depth: .3, x: .5, size: .55 } }, world: { present: true, hungry: false } },
+  { scene: { weather: 'clear', moon: .6, ice: .6, dawn: 0, hum: .6, strain: .3 }, echo: { singer: { kind: 'singer', depth: .3, x: .5, size: .55 } }, world: { present: true, hungry: false }, soon: ['boat'] },
   a('Good evening. Six o\'clock, it goes off. It is done from here, there is a relay. You do not have to touch anything. The boat is at nine.'),
   a('I did ask if it could be left running. I got as far as a man who told me it was a generator.'),
   { page: 'last' },
@@ -953,7 +1023,7 @@ export const BEATS = [
 ], hints: [
   'I have nothing useful tonight. She never told me either.',
   'If there is anything you wanted to ask it, there is a while yet.',
-  'When you are ready, sit down at the desk. There is no hurry. There is an hour, but there is no hurry.'] },
+  'When you are ready, sit down at the desk. I will not say there is no hurry. I will say I am not hurrying you.'] },
 
 { id: 'n7_question', night: 7, title: 'As far as the breath', steps: [
   clock('05:18'),
@@ -969,13 +1039,14 @@ export const BEATS = [
   { if: c => !c.m.told.silent && c.m.told.stranger, ...n('You sent it that. It turns it over once, and puts it down again.') },
   n('Then the pen goes to the top edge of the paper, and draws something in a hand you know.'),
   { quote: 'boat' },
-  n('It is your own. Third night, twenty to three, nothing on the water. And at four there had been a boat.'),
+  n('Your own. The third night, twenty to three.'),
   s('YES'),
   n('It goes back up to the top edge.'),
   s('^SMALL KIN SOUND ~'),
   { reply: { note: 'The line is flat. It will wait as long as you do.', ask: ['^SMALL KIN SOUND ~'], final: true,
     accept: m => classify(m) || false,
     near: [
+      { if: m => !m.open && says(m, { who: 'station', p: 'SOFT' }), do: [s('SOFT ~'), n('It has come right up under the boards. It waits, in case there is more of that. Then the pen goes back up to the top edge.')] },
       { if: m => m.tense === 'now' && says(m, { who: 'station', p: ['SOUND', 'WARM'] }), do: [s('YES'), s('YOU SOUND'), n('The gauge agrees. But the pen goes back up to the top edge.')] },
       { if: m => m.tense === 'now' && says(m, { who: 'station', p: ['SILENT', 'COLD', 'DARK'] }), do: [n('It listens to the generator for a moment.'), s('NO'), s('YOU SOUND'), n('Then the pen goes back up to the top edge.')] },
       { if: m => m.tense === 'before', do: [s('YES'), s('_ME HOLD YOU'), n('It was not asking about that. The pen goes to the top.')] },
@@ -999,20 +1070,67 @@ export const BEATS = [
 // ------------------------------------------------------------------ the endings
 const off = (text, more = {}) => n(text, { scene: { hum: 0, lampOn: false, dawn: .55 }, past: ['silent'], ...more });
 const six = clock('06:00');
-// Whatever is sung now is only answered. Nothing hangs on it.
-const LAST = { note: 'There are a few minutes. The keys are yours, once more, if you want them.', wait: 'Sit with it until six', reply: m => {
-  if (m.open && says(m, { p: 'SILENT' })) return ['ME HOLD YOU'];
-  if (says(m, { who: ['station'], p: 'HOLD' })) return ['YOU HOLD', 'ME HOLD'];
-  if (says(m, { p: 'HOLD' })) return ['YES', 'ME HOLD YOU'];
-  if (says(m, { p: 'LETGO' })) return ['ME HOLD YOU'];
-  if (says(m, { who: ['station', 'deep', 'kin', 'calf', null], p: 'KIN' }) || m.words.includes('KIN')) return ['YES', 'KIN'];
-  if (says(m, { who: ['station', null], p: ['COLD', 'SILENT', 'DARK'] })) return ['ME HOLD YOU', 'WARM ~'];
-  if (says(m, { p: 'WARM' })) return ['YES', 'WARM'];
-  if (says(m, { p: 'GO' })) return ['^ME HOLD YOU'];
-  if (says(m, { who: ['deep', null], p: 'COME' })) return ['ME COME', 'ME HOLD YOU'];
-  if (says(m, { who: 'deep' , p: 'SOUND' })) return ['ME SOUND', 'YOU SOUND'];
-  return ['YOU SOUND', 'ME HOLD YOU'];
-} };
+
+// One more thing, before six. It is heard, and answered, or, where that is the better answer, only heard.
+// What was meant, roughly, in the order in which it matters.
+export function parting(m) {
+  if (!m.ok) return 'else';
+  const has = q => says(m, q), I = 'station', IT_ = ['deep', null], later = m.tense === 'notyet';
+  if (m.bare) return m.particle === 'NO' ? 'no' : 'yes';
+  if (has({ who: 'deep', p: 'STRANGER' })) return 'you-stranger';
+  if (denies(m) || has({ who: null, p: 'STRANGER' })) return 'stranger';
+  if (m.clauses.some(c => c.subj.some(x => x.ref === 'calf') || c.preds.some(q => q.obj?.ref === 'calf'))) return 'calf';
+  if (has({ who: I, p: 'HOLD' })) return 'held';
+  if (has({ who: I, p: 'LETGO' })) return 'loosed';
+  if (has({ who: IT_, p: 'LETGO' }) || has({ who: IT_, p: 'HOLD', neg: true })) return 'letgo';
+  if (has({ who: IT_, p: 'HOLD' })) return 'holdme';
+  if (m.words.includes('KIN') && (m.words.every(x => ['KIN', 'BIG', 'SMALL', 'ME', 'YOU', 'YES'].includes(x)))) return 'kin';
+  if (has({ who: [I, null], p: ['SILENT', 'DARK'] }) || has({ who: [I, null], p: 'SOUND', neg: true })) return 'silent';
+  if (has({ who: [I, null], p: 'COLD' }) || has({ who: I, p: 'WARM', neg: true })) return 'cold';
+  if (has({ p: 'WARM' })) return 'warm';
+  if (has({ who: I, p: 'GO' })) return 'mego';
+  if (has({ who: IT_, p: ['GO', 'BELOW'] })) return 'yougo';
+  if (has({ who: I, p: 'COME' })) return 'mecome';
+  if (has({ who: IT_, p: ['COME', 'ABOVE'] })) return 'come';
+  if (has({ who: I, p: ['SOUND', 'ABOVE'] })) return later ? 'will' : 'here';
+  if (has({ who: IT_, p: 'SOUND' })) return 'sing';
+  if (has({ who: I, p: 'SOFT' })) return 'soft';
+  if (has({ p: ['FOOD', 'HUNGER'] })) return 'food';
+  if (m.words.includes('LIGHT')) return 'light';
+  return 'else';
+}
+const PARTING = {
+  held: [s('YOU HOLD ME')],
+  holdme: [s('YES'), s('ME HOLD YOU')],
+  letgo: [s('^ME LETGO'), s('ME HOLD YOU')],
+  loosed: [n('It thinks about that for the length of a hand of paper.'), s('^ME HOLD YOU')],
+  kin: [s('KIN')],
+  stranger: [n('The paper runs on, blank, for about as long as it takes to read a page of a log.'), s('YOU SOUND')],
+  'you-stranger': [s('NO'), s('ME KIN')],
+  calf: [s('_SMALL KIN SOUND'), s('_ME HOLD SMALL KIN')],
+  silent: [n('Nothing is drawn for that. The mark on the sounder comes up the last little way.')],
+  cold: [s('ME COME', at(.04, .5)), n('It lies along the underside of the floor. The boards creak, and are still.')],
+  warm: [s('YOU WARM'), s('ME WARM')],
+  mego: [s('^ME HOLD YOU')],
+  yougo: [s('NO'), n('That was quick. It must have had it ready.')],
+  mecome: [s('YES'), s('YOU COME')],
+  come: [s('ME COME', at(.04, .5)), n('It is as far up as it can come, with a floor in the way.')],
+  here: [s('YOU SOUND'), n('It has its side against the leg for that one, so that you get it through your feet as well.')],
+  will: [s('YES')],
+  sing: [s('ME SOUND YOU SOUND')],
+  soft: [n('It lays its side along the iron, and takes it away again.'), s('YES')],
+  food: [s('^FOOD COME')],
+  light: [n('You both look at it. It is not much yet. It is over the sea to the south-east, about a finger wide.'), s('LIGHT COME')],
+  yes: [s('YES')],
+  no: [n('It waits, to see if there is more of that. There is not.'), s('YOU SOUND')],
+  else: [n('It takes that slowly, from one end to the other, the way you used to take its own.'), s('YOU SOUND')],
+};
+// `turns`: the endings which a last word can still change. Only the kindest of them needs that.
+const once = (note, wait, over = {}, turns = []) => ({ last: { note, wait, reply: m => {
+  const to = turns.length && classify(m);
+  return to && turns.includes(to) ? { to } : over[parting(m)] ?? PARTING[parting(m)];
+} } });
+const mine = c => !!c.sem && says(c.sem, { who: 'station', p: 'HOLD' }); // it was the player who said they would do the holding
 
 export const ENDINGS = {
   lie: { title: 'Yes', steps: [
@@ -1020,6 +1138,14 @@ export const ENDINGS = {
     s('^SMALL KIN SOUND'),
     n('You would not have thought a pen could sound relieved.'),
     s('WARM'),
+    once('It believes you. It is not six yet, and the keys are still there.', 'Leave it at that', {
+      held: [s('YOU HOLD'), s('^ME COME')],
+      letgo: [s('YES'), n('It has not got hold of anything. It seems to take it as a manner of speaking.')],
+      yougo: [s('YES'), s('^FOOD COME')],
+      here: [s('YES'), s('YOU SOUND')],
+      silent: [s('NO'), s('YOU SOUND')],
+      come: [s('ME COME', at(.05, .5)), s('^ME COME'), n('Both of those, one after the other, in case you should worry.')],
+    }, ['truth', 'confession']),
     s('ME GO', at(.5, .7)),
     s('^ME COME', at(.6, .95)),
     n('It goes out to the west, where the fish are, at a good pace.', { echo: { singer: null }, world: { present: false } }),
@@ -1039,8 +1165,15 @@ export const ENDINGS = {
     s('_SMALL KIN SILENT', at(.12, .5)),
     n('The needle on the load dial moves. Not up.'),
     s('ME HOLD YOU', at(.3, .5), { world: { holding: true } }),
-    n('It is twenty to six. The keys are still there.', { clock: '05:40' }),
-    { last: LAST },
+    n('It is not six yet. The keys are still there.'),
+    once('It has hold of the cable. The keys are yours, once more, if you want them.', 'Sit with it until six', {
+      held: [s('YOU HOLD'), s('ME HOLD')],
+      here: [s('YES'), s('YOU SOUND')],
+      will: [n('It listens to that one. It has had the other one from you already, and that is the one it keeps.')],
+      warm: [s('YES'), s('WARM')],
+      silent: [n('It knows. The needle on the load dial moves a little further down.')],
+      yes: [n('Nothing is drawn. The cable hums, once, as if something had taken a better grip.')],
+    }),
     six,
     s('ME HOLD YOU'),
     off('At six the needle on the gauge lies down. The other needle, the one for the cable, stays where it is.'),
@@ -1060,6 +1193,20 @@ export const ENDINGS = {
     s('YES'),
     s('^YOU BIG KIN'),
     s('^YOU GO'),
+    once('It has stopped just clear of the legs. If there was anything else, it is still listening.', 'Let it go on ahead', {
+      held: [s('YES'), s('^YOU HOLD KIN')],
+      holdme: [s('_ME HOLD YOU'), n('It draws that along the bottom edge.')],
+      letgo: [s('YES')],
+      kin: [s('YES'), s('BIG KIN')],
+      stranger: [n('It lets that one go past it.'), s('^YOU GO KIN')],
+      silent: [s('NO'), s('^YOU GO')],
+      cold: [s('YOU BIG'), n('It is what you might say to somebody about a scarf.')],
+      warm: [s('^YOU WARM')],
+      mego: [s('YES'), s('^YOU GO')],
+      yougo: [s('YES'), s('ME GO')],
+      come: [n('It comes back at once, all the way, and has another look at you.', { echo: at(.08, .52) }), s('YOU BIG')],
+      here: [s('YOU SOUND'), s('^YOU SOUND')],
+    }),
     s('ME LETGO', at(.4, .62)),
     six,
     n('It is a good way off by then. It has gone first, so as not to make it difficult.', { echo: at(.6, .92) }),
@@ -1078,7 +1225,13 @@ export const ENDINGS = {
     s('_ME HOLD YOU'),
     n('And rises to the middle of the paper.'),
     s('YOU KIN', at(.06, .5)),
-    { last: LAST },
+    once('It is right under the floor. The keys are yours, once more, if you want them.', 'Sit with it until six', {
+      kin: [n('Nothing is drawn. The mark comes up the last little way, until the sounder cannot tell you which of you is which.')],
+      stranger: [s('YES'), s('YOU KIN')],
+      letgo: [n('It has heard. It stays exactly where it is.')],
+      silent: [s('YES'), s('ME HOLD YOU')],
+      yes: [n('Nothing is drawn. There does not seem to be anything the matter with that.')],
+    }),
     six,
     s('YOU KIN'),
     off('At six the needle lies down.'),
@@ -1097,6 +1250,16 @@ export const ENDINGS = {
     n('You wait. You have learned to do that here.'),
     s('ME LETGO', null, { world: { holding: false } }),
     n('The rope swings. The needle on the load dial comes up by itself to four tonnes and stops, and that is the station, standing on its own legs.'),
+    once('It has let go of everything, and it has not gone. The keys are still there.', 'Let it go', {
+      held: [s('YOU HOLD'), n('The rope stirs, and stays slack.')],
+      holdme: [s('_ME HOLD YOU'), n('It is a little while before it moves again.')],
+      letgo: [n('It has. There is nothing on the dial now but you.')],
+      loosed: [s('YES'), s('YES')],
+      mego: [s('YES'), s('ME GO')],
+      yougo: [s('YES')],
+      come: [s('ME COME', at(.05, .5)), s('YOU ABOVE'), n('It stays up there with you for as long as it can be said to be passing.')],
+      silent: [s('YES'), s('_ME HOLD YOU')],
+    }),
     s('ME LETGO', at(.4, .7)),
     six,
     off('At six the other needle lies down.', { echo: at(.55, .95) }),
@@ -1109,10 +1272,18 @@ export const ENDINGS = {
     'You and Tove each wrote to him, separately. The new chart does not say rock. It does not say anything. There is just a little space left round it.'] },
 
   hold: { title: 'Kept', steps: [
-    s('YES'),
+    { if: mine, ...s('YOU HOLD ME') },
+    { if: c => !mine(c), ...s('YES') },
     s('ME HOLD YOU', at(.3, .5), { world: { holding: true } }),
     n('The load dial goes down to six, on a flat calm morning, with not a breath of wind.'),
     s('^ME HOLD YOU'),
+    once('It has hold of the cable, and does not look like moving. The keys are still there.', 'Sit with it until six', {
+      held: [s('YOU HOLD ME'), n('Five and a half, says the dial, as if you had helped.')],
+      holdme: [s('HOLD HOLD')],
+      letgo: [s('NO')],
+      silent: [s('^ME HOLD YOU'), n('It draws that one twice, in case the first was not clear.'), s('^ME HOLD YOU')],
+      yes: [n('Nothing is drawn. The dial does not so much as tremble.')],
+    }),
     six,
     off('At six the needle on the gauge lies down. The room goes very large.'),
     s('YOU ~'),
@@ -1129,7 +1300,15 @@ export const ENDINGS = {
   invitation: { title: 'Without your coat', steps: [
     s('ME COME', at(.05, .5)),
     s('ME ABOVE', null, { scene: { surfaced: 1 } }),
-    n('You go out on to the landing without your coat. You had not planned to. It is ten to six.', { scene: { dawn: .4 } }),
+    once('It is lying along the landing with its back out of the water. The keys are in here.', 'Go out to it', {
+      mecome: [s('YES'), s('YES')],
+      come: [s('ME ABOVE'), s('YOU ~')],
+      here: [s('ME SOUND'), n('That one does not need the hydrophone. It comes in through the window.')],
+      kin: [s('KIN'), s('YOU COME ~')],
+      cold: [s('ME WARM'), s('YOU COME ~')],
+      silent: [s('YOU COME ~')],
+    }),
+    n('You go out on to the landing without your coat. You had not planned to. It is not yet six.', { scene: { dawn: .4 } }),
     n('It is much bigger than its mark. It lies along the landing with the water running off it. There is a long scrape of paint down one side, station paint, and older scrapes under that one, a good many. One eye is about on a level with your boots.'),
     n('There are no keys out here. You say good morning.'),
     n('It breathes out. It smells very strongly of herring.'),
@@ -1149,6 +1328,12 @@ export const ENDINGS = {
     s('KIN'),
     n('It goes up to the top, to the place it draws in when the window is still empty.'),
     s('^KIN'),
+    once('It has used all three edges of the paper. It is waiting to see if you want one.', 'Sit with it until six', {
+      kin: [n('It lets that stand. You have both said it now, and nobody has had to be corrected.')],
+      letgo: [s('^ME LETGO'), s('^KIN')],
+      stranger: [s('KIN'), n('It is drawn very firmly.')],
+      silent: [s('YES'), s('^KIN')],
+    }),
     six,
     off('At six the needle lies down.'),
     s('SMALL KIN ~'),
@@ -1181,6 +1366,6 @@ export const ENDINGS = {
 
 // Words a player must be able to choose, for the first time, at each of these beats. Checked by the tests against what they have heard.
 export const REQUIRED = {
-  n1_finish: ['GO'], n2_below: ['BELOW'], n2_dark: ['DARK'], n3_low: ['COME', 'GO'], n3_bell: ['SILENT'], n3_warn: ['STRANGER', 'COME'],
-  n4_bring: ['HUNGER', 'YES'], n4_name: ['SMALL'], n4_friend: ['BIG', 'KIN'], n5_storm: ['HOLD', 'LETGO'], n5_hold: ['HOLD'], n5_long: ['COLD', 'WARM'], n5_dawn: ['SOFT', 'HUNGER'], n6_still: ['SILENT', 'BELOW'],
+  n1_finish: ['GO'], n2_below: ['BELOW'], n2_dark: ['DARK'], n3_low: ['COME', 'GO'], n3_bell: ['SILENT', 'SOUND'], n3_warn: ['STRANGER', 'COME'],
+  n4_bring: ['HUNGER', 'YES'], n4_name: ['SMALL'], n4_friend: ['BIG', 'KIN'], n5_storm: ['HOLD', 'LETGO'], n5_hold: ['ABOVE', 'HOLD', 'YES'], n5_long: ['COLD', 'WARM'], n5_dawn: ['SOFT', 'HUNGER'], n6_still: ['SILENT', 'BELOW'],
 };
