@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Undersong: the window</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #1d2725; color: #dcd8c6; font: 16px/1.45 Georgia, 'Times New Roman', serif; }
+  #glass { display: block; width: 100%; height: 360px; background: #1a262d; }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 20px 40px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  button { font: inherit; color: inherit; background: #2f3d39; border: 1px solid #566b63; border-radius: 3px; padding: 7px 12px; cursor: pointer; }
+  button:hover { background: #3a4b46; } button[aria-pressed=true] { background: #c9c5ae; color: #1d2725; border-color: #c9c5ae; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #e6b877; outline-offset: 2px; }
+  .dials { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 26px; }
+  label { display: grid; grid-template-columns: 84px 1fr 38px; align-items: center; gap: 8px; }
+  input[type=range] { width: 100%; accent-color: #e6b877; } select { font: inherit; color: inherit; background: #2f3d39; border: 1px solid #566b63; padding: 4px; grid-column: 2 / 4; }
+  output { text-align: right; font-variant-numeric: tabular-nums; } #rate { color: #a9b3a6; }
+  body.bare main { display: none; } body.bare { overflow: hidden; }
+</style>
+<canvas id="glass" role="img" aria-label="Sea and sky from the station window"></canvas>
+<main>
+  <div class="row" id="nights"></div>
+  <div class="row" id="shapes"></div>
+  <div class="dials" id="dials"></div>
+  <p id="rate"></p>
+</main>
+<script type="module">
+// Serve the project folder and open /tools/scene-demo.html. For pictures: ?state=storm&w=1280&h=360&t=6 (settles, runs t seconds, stops,
+// sets window.ready). &flat=1 forces the plain 2D painter, &still=1 reduced motion.
+import { createScene } from '../src/ui/scene.js';
+const base = { weather: 'clear', moon: 0, ice: 0, ship: null, lampDepth: null, hum: 1, dawn: 0, swell: .2, surfaced: 0 };
+export const STATES = {
+  'Relief':         { moon: 1, swell: .12 },
+  'Lamp':           { weather: 'cloud', moon: .75, swell: .25, lampDepth: .25 },
+  'Traffic':        { weather: 'cloud', moon: .35, swell: .3, ship: { x: .5 } },
+  'Herring':        { weather: 'snow', moon: .5, ice: .45, swell: .12 },
+  'Weather':        { weather: 'storm', moon: .6, ice: .1, swell: 1 },
+  'Two minutes':    { hum: 0, swell: .1, ice: .1 },
+  'Last watch':     { moon: .35, ice: .35, swell: .1 },
+  'First light':    { moon: .25, ice: .35, swell: .1, dawn: .45 },
+  'Dawn':           { moon: .15, ice: .35, swell: .1, dawn: 1 },
+  'The back':       { moon: 1, swell: .1, surfaced: 1 },
+  'Fog':            { weather: 'fog', moon: .4, swell: .1 },
+};
+const q = new URLSearchParams(location.search), canvas = document.getElementById('glass'), $ = id => document.getElementById(id);
+if (q.has('w')) canvas.style.width = q.get('w') + 'px'; if (q.has('h')) canvas.style.height = q.get('h') + 'px';
+const scene = createScene(canvas, { flat: q.has('flat'), reducedMotion: q.has('still') ? true : undefined, adaptive: !q.has('t') });
+window.scene = scene; window.STATES = STATES; window.base = base;
+let now = { ...base, ...STATES.Relief };
+if (q.has('state')) {
+  document.body.classList.add('bare');
+  const key = Object.keys(STATES).find(k => k.toLowerCase() === q.get('state').toLowerCase());
+  now = { ...base, ...STATES[key], ...JSON.parse(q.get('set') || '{}') };
+  scene.set(now, { instant: true });
+  const t = +(q.get('t') || 3); for (let i = 0; i < t * 5; i++) scene.frame(.1);
+  if (q.has('live')) loop(); else requestAnimationFrame(() => { scene.set({}); scene.frame(.016); window.ready = true; });
+} else { controls(); show(now); loop(); }
+
+function loop() {
+  let last = performance.now(), n = 0, since = last;
+  const f = t => { scene.frame((t - last) / 1000 || .016); last = t; if (++n === 60) { $('rate').textContent = `${Math.round(60000 / (t - since))} frames a second, ${canvas.width} by ${canvas.height}`; window.fps = 60000 / (t - since); n = 0; since = t; } requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+}
+function show(s) { now = { ...now, ...s }; scene.set(now); for (const el of document.querySelectorAll('[data-k]')) { const k = el.dataset.k, v = k === 'ship' ? (now.ship ? now.ship.x : -.02) : now[k] ?? -.02; el.value = v; if (el.nextElementSibling) el.nextElementSibling.textContent = v < 0 ? 'none' : (+v).toFixed(2); } }
+function controls() {
+  for (const [name, s] of Object.entries(STATES)) { const b = document.createElement('button'); b.textContent = name; b.setAttribute('aria-pressed', name === 'Relief'); b.onclick = () => { for (const o of $('nights').children) o.setAttribute('aria-pressed', o === b); show({ ...base, ...s }); }; $('nights').append(b); }
+  for (const [n, w, h] of [['Window', '', 360], ['Print', '960px', 640], ['Square', '620px', 620], ['Strip', '100%', 260]]) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { canvas.style.width = w; canvas.style.height = h + 'px'; scene.resize(); }; $('shapes').append(b); }
+  const sel = document.createElement('label'); sel.innerHTML = '<span>Weather</span><select data-k="weather">' + ['clear', 'cloud', 'snow', 'storm', 'fog'].map(v => `<option>${v}</option>`).join('') + '</select>'; sel.lastChild.onchange = e => show({ weather: e.target.value }); $('dials').append(sel);
+  for (const [k, n, lo] of [['moon', 'Moon', 0], ['ice', 'Ice', 0], ['swell', 'Swell', 0], ['hum', 'Power', 0], ['dawn', 'Dawn', 0], ['ship', 'Freighter', -.02], ['lampDepth', 'Lamp', -.02], ['surfaced', 'The back', 0]]) {
+    const l = document.createElement('label'); l.innerHTML = `<span>${n}</span><input type="range" min="${lo}" max="1" step=".01" data-k="${k}"><output></output>`;
+    l.children[1].oninput = e => { const v = +e.target.value; show({ [k]: v < 0 ? null : k === 'ship' ? { x: v } : v }); }; $('dials').append(l);
+  }
+  addEventListener('resize', () => scene.resize());
+}
+</script>
+</html>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Undersong: desk demo</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="../src/ui/style.css"></head><body><div id="root"></div>
+<script type="module">
+// The desk on fake data shaped like section 6 of the design. Serve the project folder, then open
+// tools/desk-demo.html?at=desk|empty|title|night|settings|ending|final|songs|shapes|log|wires   (&play=1 sings, &muted=1 has no window)
+import { createDesk } from '../src/ui/desk.js';
+import { WORDS, mirror } from '../src/core/lexicon.js';
+const q = new URLSearchParams(location.search), at = q.get('at') || 'desk';
+const S = (register, text) => { const words = text.split(' '), open = words.at(-1) === '~'; if (open) words.pop(); return { words, register, open }; };
+const line = (from, clock, night, s) => ({ from, clock, night, sentence: s });
+let history = at === 'empty' ? [] : [
+  line('deep', '01:12', 1, S('mid', 'ME SOUND')), line('deep', '01:31', 1, S('mid', 'SMALL KIN SOUND ~')), line('you', '01:34', 1, S('mid', 'ME SOUND')), line('deep', '02:40', 1, S('low', 'ME COME')),
+  line('tape', '00:50', 2, S('low', 'YOU SILENT ~')), line('deep', '01:20', 2, S('mid', 'SMALL LIGHT ABOVE')), line('deep', '02:02', 2, S('mid', 'LIGHT ~')), line('you', '02:05', 2, S('mid', 'YES')),
+  line('deep', '00:41', 3, S('high', 'HARD STRANGER ABOVE COME')), line('deep', '01:15', 3, S('mid', 'BIG HARD STRANGER ABOVE SOUND')), line('you', '01:19', 3, S('low', 'STRANGER GO ~')), line('deep', '01:22', 3, S('low', 'HARD STRANGER ABOVE GO'))];
+const shape = (id, gloss = '', torn = true) => ({ id, heard: 3, torn, turned: false, gloss });
+let shapes = at === 'empty' ? [] : [shape('ME', 'I / me'), shape('SOUND', 'sing'), shape('COME', 'coming'), shape('SMALL', 'little'), shape('KIN', 'friend? mine?'), shape('LIGHT', 'the lamp'), shape('YES', 'yes'), shape('HARD', 'iron'), shape('ABOVE', 'up top'), shape('YOU'), shape('DARK', 'lamp out'), shape('STRANGER', '', false), shape('BIG', '', false), shape('GO', '', false)];
+const logPages = [{ title: 'First winter', date: '14 November', lines: ['Hydrophone clear all night. Something under the noise at two, same as last week. I have stopped telling the mainland.', 'It goes up, it comes down. I have cut the shapes out and pinned them over the sink.'], shapes: [{ words: ['SMALL', 'KIN'], note: 'Friend, I think. It uses it for me, or for the building. One of us should be flattered.' }] },
+  { title: 'Herring', date: '2 February', text: 'Let a crate down on the winch. It did not touch it. In the morning there were eleven cod on the landing, still cold.', notes: [{ sentence: S('mid', 'FOOD ~'), text: 'Asked three times. I had already eaten.' }] }];
+let hints = 2, winch = { item: at === 'empty' ? null : 'lamp', lampOn: true, available: true, items: ['lamp', 'herring', 'bell'] }, prompt = { kind: 'reply', note: 'The pen is waiting. So is the mark on the sounder.', wait: 'Wait' }, hum = .6, tick = 82;
+const echoes = [{ id: 1, kind: 'singer', depth: .52, x: .36, size: .8 }, { id: 2, kind: 'still', depth: .93, x: .6, size: .12 }, { id: 3, kind: 'shoal', depth: .28, x: .8, size: .4 }, { id: 4, kind: 'winch', depth: .3, x: .55, size: .1 }];
+const clock = () => `${String(tick / 60 | 0).padStart(2, '0')}:${String(tick % 60).padStart(2, '0')}`;
+const view = () => ({ night: 3, title: 'Traffic', clock: clock(), scene: { hum, strain: .3 }, echoes, shapes, history, prompt, winch, hintsLeft: hints, logPages, canSing: true, canRestart: false });
+const need = id => shapes.find(s => s.id === id) || (shapes.push(shape(id, '', false)), shapes.at(-1));
+let desk; const show = () => desk.setView(view());
+async function sing(sentence, from = 'deep', keep = true) {   // stands in for the synth
+  tick += 2; desk.setClock(clock()); const c = desk.song(sentence, from), total = sentence.words.length * 1100 + (sentence.open ? 1500 : 0), t0 = performance.now();
+  await new Promise(r => { const f = t => { const u = Math.min(1, (t - t0) / total); c.progress(u); u < 1 ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
+  c.done(); sentence.words.forEach(need); if (keep) history = [...history, line(from, clock(), 3, sentence)]; show();
+}
+desk = window.desk = createDesk(document.getElementById('root'), {
+  onAdvance: () => { prompt = { kind: 'advance' }; show(); desk.say({ who: 'narration', text: 'The needle settles. Somewhere under the floor the generator goes on being a generator.' }); },
+  onSing: s => { sing(s, 'you').then(() => sing(S('mid', 'YES ME SOUND'))); }, onHear: s => desk.announce('Heard'), onReplay: e => desk.announce('Playing'),
+  onTear: id => { need(id).torn = true; show(); }, onTurn: id => { need(id).turned = true; need(mirror(id)).torn = true; show(); }, onGloss: (id, t) => { need(id).gloss = t; },
+  onWinch: item => { winch = { ...winch, item, lampOn: item === 'lamp' && winch.lampOn }; show(); }, onLamp: v => { winch = { ...winch, lampOn: v }; show(); },
+  onWait: () => desk.say({ who: 'narration', text: 'You wait. The pen draws a long flat line and seems content to.' }),
+  onHint: () => { hints--; show(); desk.say({ who: 'anders', text: 'Look at the sounder when it says that, and then look again when it says it lower. That is all I have. I am eating a sandwich.' }); },
+  onRestart: () => { hum = .6; desk.setGenerator({ canRestart: false }); show(); }, onTitle: k => desk.closeScreens() });
+Object.assign(window, { sing, S, show, WORDS });
+show(); if (at !== 'empty') { desk.applySettings({ textSpeed: 'instant' }); for (const [who, text] of [['narration', 'A freighter, four miles off, lit like a small street.'], ['anders', 'THAT WILL BE THE KIRSTEN B. SHE IS EARLY. SHE IS NEVER EARLY.'], ['log', 'It sang about the ship before I could see the ship.'], ['narration', 'The singer has come up to half depth. It is waiting for something.']]) desk.say({ who, text }); }
+if (at === 'desk') { desk.keyer.load(S('mid', 'HARD STRANGER ABOVE')); }
+if (at === 'title') desk.showTitle({ canContinue: q.has('save'), night: 3 }); if (at === 'night') desk.showNight({ night: 3, title: 'Traffic', date: '18 December, wind easing', note: 'The forecast says clear until morning. The shipping list says one freighter, southbound, some time after midnight.' });
+if (at === 'settings') desk.openSettings(); if (at === 'final') desk.showFinal(); if (['songs', 'shapes', 'log', 'wires'].includes(at)) desk.notebook.open(at);
+if (at === 'ending') desk.showEnding({ title: 'The lamp stays lit', sentence: S('high', 'YOU KIN ABOVE'), epilogue: ['The generator stopped at six. For a while the needle went on looking for it.', 'You left the last of the herring on the landing, in case.', 'In April a survey boat reported something large keeping station off Skarv, over a small mark on the bottom, singing to nobody the crew could name.'] });
+if (q.has('play')) setTimeout(() => sing(S('mid', 'BIG STRANGER FOOD WARM ~')), 300);
+const g = desk.windowCanvas.getContext('2d'); // a plain sea, so the demo needs no other module
+const sea = () => { const c = desk.windowCanvas, w = c.width = c.clientWidth, t = c.height = c.clientHeight, a = g.createLinearGradient(0, 0, 0, t); a.addColorStop(0, '#1d2835'); a.addColorStop(.5, '#4d5f6d'); a.addColorStop(.51, '#22323d'); a.addColorStop(1, '#0d161c'); g.fillStyle = a; g.fillRect(0, 0, w, t); }; sea(); addEventListener('resize', sea);
+let last = performance.now(); requestAnimationFrame(function loop(t) { desk.frame(Math.max(0, t - last) / 1000); last = t; requestAnimationFrame(loop); });
+window.ready = true;
+</script></body></html>
