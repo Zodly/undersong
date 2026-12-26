@@ -2,17 +2,21 @@
 //
 //   createScene(canvas, { reducedMotion, flat, adaptive }) -> { set(partialScene, {instant}), setEchoes(list), resize(), frame(dt), destroy() }
 //
-// Besides the fields of the game's own scene (weather, moon, ice, ship, lampDepth, hum, dawn, swell, surfaced), set() takes two of presentation:
+// Besides the fields of the game's own scene (weather, moon, ice, ship, lampDepth, hum, dawn, swell, surfaced), set() takes some of its own:
 //   view: 'window' (default)   what the operator sees over the rail. Good at any shape, a strip of a desk or the whole screen.
 //         'outside'            the station itself from the water, small and lit on its rock, for a title, a night card or an ending. Everything
 //                              else works the same in it: weather, moon, dawn, hum (the windows go dark), surfaced (she lies alongside).
 //                              Station on the right, moon on the left; the quiet sky for words is the upper middle and right.
 //                              Changing view dips to black and up again in about a second; with {instant:true} it is a cut.
+//   aurora: 0..1 (default 0)   a green band low in the sky with snow showers in front of it. Wants weather 'clear'.
+//   moonLow: 0..1 (default 0)  the moon going down: low, large and yellow. A cloud passes while she is moved.
+//   moon is both her shape and her light. If it falls by nearly half or more while the player is watching, a cloud has gone over her and
+//                              her shape is kept; it changes only with {instant:true}, or when the number does not fall that far.
 //   glass: 0..1 (default 1)    the desk lamp's reflection in the pane. 0 when the picture is shown without the desk in front of it.
 // The canvas is painted at up to 2.1 million pixels and fewer if the machine cannot keep up. Call resize() when its box changes.
 //
 // How it is made. Distances are metres and heights are true: the eye is 7.5 m over the sea, the rail stands 8 m away, the singer comes up
-// at 62 m and the freighter passes at 900 m. A fragment shader works out sea and sky; every pixel first asks a baked sheet of brush strokes
+// at 50 m and the freighter passes at 900 m. A fragment shader works out sea and sky; every pixel first asks a baked sheet of brush strokes
 // "which stroke am I part of?" and takes its colour from that stroke's place, which is what makes it paint and not a render. The station
 // itself (rail, mast, winch, or the hut on its rock) is painted once per size with a 2D canvas, as pigment plus how much each light reaches
 // it, so one painting can stand in any weather. The window looks south: moon and dawn are both to the left, and the key light comes from there.
@@ -29,7 +33,7 @@ const ROCK_Z = 60;         // from outside, the station on its rock
 const DECK = EYE - EYE_DECK; // the deck above the sea
 const SHIP_Z = 900, SHIP_LEN = 130;
 const TOW_Z = 560;         // the boat ahead of her on a rope: a little nearer than the truth, or she would be three pixels
-const BACK_Z = 62, ENTRY_Z = 72;
+const BACK_Z = 50, ENTRY_Z = 72;   // on a narrow window she lies farther off, or there would be nothing in it but her side
 const TAU = Math.PI * 2;
 
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -57,7 +61,7 @@ function layoutFor(aspect, view) {
     entry: head - mix(0.1, 0.42, wide), entryZ: ENTRY_Z,
     moon: [-0.255 * aspect, 0.835],
     dawn: -0.3 * aspect,
-    back: -0.255 * aspect + mix(0.2, 0.4, wide),
+    back: -0.255 * aspect + mix(0.32, 0.46, wide), backZ: mix(66, BACK_Z, smooth(0.8, 1.7, aspect)),
     orion: mix(0.06, -0.07 * aspect, wide),
     ring: -0.375 * aspect,
     lamp: [0.462 * aspect, 0.4],
@@ -70,7 +74,7 @@ function layoutFor(aspect, view) {
 function outsideFor(aspect) {
   const inside = layoutFor(aspect), at = mix(0.02, 0.225 * aspect, smooth(0.6, 1.5, aspect)), M = FOCAL / ROCK_Z, X = m => at + m * M, Y = h => HORIZON + (h - EYE) * M;
   return { ...inside, view: 'outside', at, skerry: at + 1 * M, mast: X(-6.2), lampY: Y(DECK + 4.255), win: [X(-2.5), X(3.4), Y(DECK + 1.6)], hills: mix(0.02, 0.05 * aspect, smooth(1, 2, aspect)),
-    entry: X(-16.5), back: at - mix(0.62, 1.0, smooth(1, 2.6, aspect)), moon: [-0.27 * aspect, 0.80], orion: mix(-0.1, -0.06 * aspect, smooth(1, 3.2, aspect)) };
+    entry: X(-16.5), back: at - mix(0.62, 1.0, smooth(1, 2.6, aspect)), backZ: 62, moon: [-0.27 * aspect, 0.80], orion: mix(-0.1, -0.06 * aspect, smooth(1, 3.2, aspect)) };
 }
 
 // ------------------------------------------------------------------ palette
@@ -83,9 +87,9 @@ for (const [k, v] of Object.entries({
   snow:   ['#2b3943', '#465761', '#86969b', '#93a0a0', '#2d3b45', '#15242d', '#c4cecb', '#7b8d94'],
   storm:  ['#141d24', '#28353d', '#7d8f90', '#98a69d', '#10181f', '#0c181e', '#b6c3bb', '#5e7177'],
   fog:    ['#46545b', '#54636a', '#5f6e73', '#6b797c', '#4b5a61', '#33434a', '#7f8d8f', '#5d6d73'],
-  first:  ['#223845', '#43646d', '#b4b394', '#8c9890', '#30444e', '#1b303a', '#b9b49a', '#587079'],
-  dawn:   ['#5a7986', '#9fb0a8', '#edc79a', '#f0c4a0', '#66797f', '#33525c', '#f6d2a2', '#93a6a8'],
-  dawnDull: ['#5b6b73', '#7b898c', '#a9aea6', '#b3b6ac', '#59686f', '#33474f', '#c3c0b0', '#84949a'],
+  first:  ['#1b3547', '#456b7c', '#a7b7a7', '#97a3a2', '#364b58', '#152d39', '#c9b89e', '#5b7683'],
+  dawn:   ['#6791a5', '#b3c7bd', '#f4d1a2', '#f8d2b0', '#7c95a2', '#2c5763', '#ffdaa6', '#9fb7bd'],
+  dawnDull: ['#647a85', '#92a2a2', '#cacbba', '#c8cabd', '#687e89', '#34505b', '#dbd0b5', '#94a7ac'],
 })) PAL[k] = v.map(hex);
 const blend = (a, b, t) => a.map((c, i) => mix3(c, b[i], t));
 
@@ -95,9 +99,9 @@ function paletteFor(s) {
   for (const k of ['cloud', 'snow', 'storm', 'fog']) night[k] = blend(blend(PAL.dark, PAL[k], 0.62), PAL[k], lit * 0.6 + 0.4 * s.hum);
   let p = night.clear.map(() => [0, 0, 0]);
   for (const k of WEATHERS) p = p.map((c, i) => c.map((v, j) => v + night[k][i][j] * s[k]));
-  const dull = clamp(s.cloud * 0.55 + s.snow * 0.85 + s.storm * 0.9 + s.fog);
+  const dull = clamp(s.cloud * 0.45 + s.snow * 0.85 + s.storm * 0.9 + s.fog);
   const d1 = smooth(0, 0.45, s.dawn), d2 = smooth(0.35, 1, s.dawn);
-  p = blend(p, blend(PAL.first, PAL.dawnDull, dull * 0.7), d1);
+  p = blend(p, blend(PAL.first, PAL.dawnDull, dull * 0.6), d1);
   p = blend(p, blend(PAL.dawn, PAL.dawnDull, dull), d2);
   return p;
 }
@@ -456,6 +460,10 @@ uniform float uAsp,uMoon,uIce,uRime,uHum,uLampOn,uDawn,uSwell,uBack,uDawnX,uBack
 uniform float uBandX,uClear,uCloud,uSnow,uStorm,uFog,uTw,uGlass,uOut,uLid;
 uniform vec3 uWin;       // outside: the two lit windows, x and x, and their height
 uniform vec4 uBoat;      // the battery boat: x, visible, how she sits on the swell, how far off
+uniform float uPhase,uMoonR,uAurora,uAurT;     // the shape of the moon apart from how much of her gets through, how large she stands, the green light
+uniform float uBackZ,uChurn;                  // how far off the singer lies, and how much she is moving the water
+uniform vec3 uRoll;      // how she lies: metres up, metres up per metre along her, and turned about her own length
+uniform vec2 uWake;      // what is left on the water when she has gone: strength, and how far it has closed
 uniform float uTow;      // she has the freighter on a rope
 uniform vec4 uShip;      // x centre, visible, roll, lift
 uniform vec2 uLamp;      // depth, strength
@@ -472,6 +480,13 @@ float gBig;              // 0 on an ordinary night, 1 when the seas are great
 
 float sat(float x){return clamp(x,0.,1.);}
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+// The noise sheet read with a curve instead of straight lines between its dots: for what lies so near that the dots would show.
+vec4 smoothTex(sampler2D s,vec2 uv){
+  vec2 q=uv*512.-.5, f=fract(q); q-=f;
+  vec2 f2=f*f, f3=f2*f, w0=(1.-f)*(1.-f)*(1.-f)/6., w1=(4.-6.*f2+3.*f3)/6., w3=f3/6., w2=1.-w0-w1-w3, g0=w0+w1, g1=w2+w3;
+  vec2 a=(q-.5+w1/g0)/512., b=(q+1.5+w3/g1)/512.;
+  return (texture2D(s,a)*g0.x+texture2D(s,vec2(b.x,a.y))*g1.x)*g0.y+(texture2D(s,vec2(a.x,b.y))*g0.x+texture2D(s,b)*g1.x)*g1.y;
+}
 float smax(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return max(a,b)+h*h*k*.25;}
 
 // ---- sky without its clouds. e is height over the horizon in canvas heights.
@@ -480,11 +495,12 @@ vec3 skyBase(float x,float e){
   vec3 c=mix(uHor,uMid,smoothstep(0.,.42,t));
   c=mix(c,uZen,smoothstep(.22,1.05,t));
   // dawn lies along the horizon on the left and thins to the right
-  float open=uClear+.35*uCloud, side=exp(-pow((x-uDawnX)/1.05,2.)), d1=smoothstep(.12,.6,uDawn);
+  float open=uClear+.62*uCloud, side=exp(-pow((x-uDawnX)/1.05,2.)), d1=smoothstep(.12,.6,uDawn);
   float low=exp(-t*mix(9.,3.6,uDawn));
   c=mix(c,mix(uMid,uZen,.35),(1.-side)*uDawn*.60*low);
   c=mix(c,vec3(.80,.60,.53),.42*d1*open*exp(-pow((t-.27)/.17,2.))*(.35+.65*side));                       // rose over the gold
   c+=vec3(.34,.145,.0)*side*exp(-t*10.)*d1*open;
+  c+=vec3(.36,.13,-.02)*exp(-pow((x-uDawnX)/.75,2.))*exp(-t*26.)*smoothstep(.03,.30,uDawn)*(1.-.7*smoothstep(.45,.9,uDawn))*(open+.4*uSnow);   // first of all a thin line, where it will be
   c+=vec3(.42,.27,.10)*exp(-length(vec2((x-uDawnX)*.55,e))*9.)*smoothstep(.35,1.,uDawn)*open;
   // the moon lights the air round it
   float d=length(vec2(x,e+HZ)-uMoonP);
@@ -528,11 +544,12 @@ float swellH(vec2 q,out vec2 g){
 
 // ---- the singer's back, metres. x along her, the answer is height over the water when she is all the way up.
 float backLine(float x){
-  x/=.86;
-  float b=8.9*pow(max(0.,1.-pow(abs((x-1.)/(x<1.?22.:28.)),2.3)),.86);
-  float hd=4.9*pow(max(0.,1.-pow((x+20.)/11.,2.)),.60);
-  float k=smax(b,hd,3.4)-.85;                                                                               // the head, the dip of the neck, the long back
-  k+=.44*pow(max(0.,sin(x*1.12)),.7)*smoothstep(7.,13.,x)*smoothstep(27.5,20.,x);                           // the knuckles of the spine
+  float b=8.6*pow(max(0.,1.-pow(abs((x-1.)/(x<1.?20.:30.)),2.1)),.92);
+  float hd=4.5*pow(max(0.,1.-pow((x+18.6)/9.6,2.)),.55);
+  float k=smax(b,hd,3.4)-.9;                                                                                // the head, the dip of the neck, the long back
+  k+=.50*exp(-pow((x+17.4)/1.25,2.));                                                                       // the lip of the blowhole
+  float f=sat((x-13.)/4.2); k+=1.05*f*f*(3.-2.*f)*(1.-smoothstep(16.9,18.9,x));                                       // a fin, small for the size of her, worn over to one side
+  k+=.30*pow(max(0.,sin(x*1.45)),.8)*smoothstep(19.6,21.2,x)*smoothstep(29.,25.,x);                         // the knuckles of the spine
   return k;
 }
 
@@ -574,13 +591,15 @@ void main(){
     vec3 cc=mix(uCD,uCL,shade*(1.-.50*thick)+.10*(1.-thick));
     cc*=1.-uStorm*(.10+.52*smoothstep(.06,.42,qe)*(1.-.55*shade));
     cc=mix(cc,mix(uCD,uMid,.55+.35*shade),uSnow*.75+uFog*.8);
+    float through=sat(uMoon/max(uPhase,.02)), mc0=length((p-uMoonP)*vec2(.55,1.))+(n-.5)*.42;                 // a cloud of her own, when she is hidden
+    cover=max(cover,(1.-through)*smoothstep(.20,.02,mc0)*.96*(1.-uSnow)*(1.-uFog)*step(.02,uPhase*(1.-uDawn)));
     float thin=exp(-md*3.2)*uMoon*(1.-uDawn);
     cc+=uKey*thin*(1.-thick*.8)*(.46*uClear+.50*uCloud+.16*uStorm+.08*uSnow)*(.35+.9*shade);
     // the dawn is under the clouds and lights them from beneath
-    float side=exp(-pow((p.x-uDawnX)/1.35,2.)), day=smoothstep(.12,.62,uDawn);
-    vec3 fire=mix(vec3(.93,.62,.45),vec3(.74,.50,.47),sat(qe*3.4));
+    float side=exp(-pow((p.x-uDawnX)/1.35,2.)), day=smoothstep(.24,.90,uDawn);
+    vec3 fire=mix(mix(vec3(.62,.40,.40),vec3(1.,.70,.47),smoothstep(.4,.9,uDawn)),mix(vec3(.44,.38,.45),vec3(.86,.60,.55),smoothstep(.4,.9,uDawn)),sat(qe*3.4));
     vec3 body=mix(uMid*.80,uCD*1.15,.55); float und=smoothstep(.30,.74,shade+.22*(1.-thick));
-    cc=mix(cc,mix(body,fire*(.80+.34*shade),und*(.25+.75*side)*exp(-qe*1.6)),day*(uClear*.95+.36*uCloud));
+    cc=mix(cc,mix(body,fire*(.80+.34*shade),und*(.25+.75*side)*exp(-qe*1.6)),day*(uClear*.95+.62*uCloud));
 
     // stars go behind all that
     vec3 st=texture2D(uStars,vec2(uv.x,(p.y-HZ)/(1.-HZ))).rgb;
@@ -588,7 +607,7 @@ void main(){
     float ext=smoothstep(.0,.13,e)*.9+.1;
     float tw=.74+.52*texture2D(uNoise,p*vec2(1.7,1.9)+uTw).r;
     vec3 stars=mix(vec3(.80,.90,1.),vec3(1.,.93,.80),st.b)*(st.r*(.72*(1.-uDawn)*(1.-smoothstep(.1,.5,uDawn))*(1.-.30*uMoon)+.5*dark)*tw+st.g*dark*tw);
-    stars*=smoothstep(.03,.1,length(p-uMoonP));
+    stars*=smoothstep(uMoonR*.95,uMoonR*3.2,length(p-uMoonP));
     vec2 bp=p+(sf.rg-.5)*vec2(.012,.020)-vec2(uBandX,HZ+.25); float across=(bp.x+bp.y*.67)/1.2, along=bp.y*.83-bp.x*.55;
     float dust=texture2D(uNoise,vec2(along*.55,across*1.1)+.2).r*.55+texture2D(uNoise,vec2(along*1.5,across*2.6)+.6).g*.45;
     float rift=smoothstep(.11,.0,abs(across-.015+(dust-.5)*.20))*smoothstep(.60,.40,dust);
@@ -596,22 +615,32 @@ void main(){
     stars+=vec3(.42,.47,.48)*river*dark*.50*smoothstep(.20,.80,dust)*ext*(.75+.5*texture2D(uNoise,p*3.7).g);
     sky+=vec3(.075,.115,.112)*dark*uClear*exp(-qe*6.);                                                          // the air itself, very faintly
     sky+=stars*ext*(1.-sat(cover*1.3))*(1.-uFog)*(1.-uSnow)*(1.-.8*uCloud)*(1.-uStorm)*step(0.,e);
+    if(uAurora>.003){
+      // low down, drawn along the sky like a curtain on a rail: sharp at the foot, frayed at the head, and always being moved
+      float w0=texture2D(uNoise,vec2(p.x*.16+uAurT*.0035,.62)).r, w1=texture2D(uNoise,vec2(p.x*.52-uAurT*.0075,.18)).g, green=0.;
+      for(int i=0;i<2;i++){ float fi=float(i), foot=.085+.045*fi+(w0-.5)*(.11-.05*fi)+(w1-.5)*.030, up=qe-foot;
+        float ray=texture2D(uNoise,vec2(p.x*(1.5+.8*fi)+(w1-.5)*.34+uAurT*.010*(1.-1.7*fi),.4+.3*fi+uAurT*.0021)).g, tall=.030+.085*ray*ray;
+        green+=smoothstep(-.012,.010,up)*exp(-max(up,0.)/tall)*(.30+.95*ray)*(1.-.45*fi)*smoothstep(.22,.55,texture2D(uNoise,vec2(p.x*.23-uAurT*.0028+fi*.4,.83)).r+.12); }
+      green*=(.94+.12*sk.b)*(1.-uCloud*.6)*(1.-uSnow)*(1.-uStorm)*(1.-uFog);
+      sky+=mix(vec3(.17,.34,.17),vec3(.38,.46,.32),sat(green*.55))*green*uAurora*1.12*step(0.,e);
+    }
     sky=mix(sky,cc,sat(cover));
 
     // the moon herself, with cloud going over her
-    float r=length(p-uMoonP), R=.0315;
+    float r=length(p-uMoonP), R=uMoonR;
     if(r<R*1.5&&uMoon>.002){
       vec2 m=(p-uMoonP)/R; float ed=1.-smoothstep(R-px*1.2,R+px*.6,r);
-      float ph=1.-2.*sat(uMoon*1.02), term=smoothstep(-.10,.14,-m.x-ph*sqrt(max(0.,1.-m.y*m.y)));
+      float ph=1.-2.*sat(uPhase*1.02), term=smoothstep(-.10,.14,-m.x-ph*sqrt(max(0.,1.-m.y*m.y)));
       float mare=texture2D(uNoise,m*.11+vec2(.43,.18)).r*.7+texture2D(uNoise,m*.3+.6).g*.3;
       vec3 mc=mix(vec3(.70,.72,.69),vec3(1.0,.985,.91),smoothstep(.34,.58,mare+(sf.b-.5)*.08))*(1.-.08*dot(m,m));
-      mc=mix(mc,sky*1.15,uDawn*.72);
+      mc*=mix(vec3(1.),vec3(1.02,.88,.66),sat((uMoonR-.0315)*38.));                                             // low, she is the colour of old paper
+      mc=mix(mc,sky*1.15,uDawn*.60);
       float veil=(1.-sat(cover*(1.15*uClear+.86*uCloud+1.15*uStorm)))*(1.-.45*uCloud)*(1.-uStorm);
-      sky=mix(sky,mc,ed*term*smoothstep(0.,.12,uMoon)*veil*(1.-uFog)*(1.-uSnow));
+      sky=mix(sky,mc,ed*term*smoothstep(0.,.75,through)*veil*(1.-uFog)*(1.-uSnow));
     }
 
     // a bank of cloud standing on the sea, with the light catching its shoulders
-    float bw=.94*uClear*(1.-.55*dark)+.80*uCloud+uStorm*.96+.25*uSnow;
+    float bw=(.94*uClear*(1.-.55*dark)+.80*uCloud)*(1.-.92*sat((uMoonR-.0315)*38.)*exp(-pow((p.x-uMoonP.x)/.34,2.)))+uStorm*.96+.25*uSnow;
     if(e<.36&&bw>.01){
       vec2 bq=vec2(q.x,qe); float b0=bank(bq), in_=smoothstep(-.03,.15,b0)*bw;
       if(in_>.002){
@@ -619,7 +648,7 @@ void main(){
         float sh=sat(.34+(b0-b1)*2.1+(b0-b2)*.55), edge=smoothstep(.42,.0,b0);
         vec3 bc=mix(mix(uCD,uMid,.42),mix(uCL,uKey,.45*lit),sh*(.45+.55*lit)*(.60+.40*edge));
         bc+=uKey*edge*exp(-md*2.6)*.30*uMoon*(1.-uDawn)*(uClear+.4*uCloud);
-        bc=mix(bc,mix(uCD*1.05+vec3(.05,.02,.03),fire*1.12,smoothstep(.26,.66,sh+edge*.16)*(.35+.65*side)),day*.92*(uClear+.35*uCloud));
+        bc=mix(bc,mix(uCD*1.05+vec3(.05,.02,.03),fire*1.12,smoothstep(.26,.66,sh+edge*.16)*(.35+.65*side)),day*.92*(uClear+.6*uCloud));
         bc=mix(bc,skyBase(p.x,.004),.62*exp(-qe*24.)+.10);                                                        // its foot is in the haze
         sky=mix(sky,bc,sat(in_));
         cover=max(cover,in_);
@@ -628,6 +657,9 @@ void main(){
     // the first edge of the sun, only at the very end of it
     if(uDawn>.86){ float up=smoothstep(.86,1.,uDawn); vec2 s=p-vec2(uDawnX,HZ-.016+.013*up); float r2=length(s);
       sky=mix(sky,vec3(1.,.95,.80),smoothstep(.0225,.0205,r2)*step(0.,e)*up*uClear); sky+=vec3(.55,.34,.13)*(exp(-r2*17.)+.35*exp(-abs(s.y)*60.-abs(s.x)*3.))*up*(uClear+.2*uCloud); }
+    if(uAurora>.003){ // and the snow showers it stands behind
+      float a=p.x*.60+qe*.26-uAurT*.0016, sh=smoothstep(.44,.60,texture2D(uNoise,vec2(a,.47)).r+.05*(sf.b-.5))*smoothstep(.36,.10,qe+.10*texture2D(uNoise,vec2(a*3.,.2)).g)*uAurora;
+      sky=mix(sky,mix(uCD,uHor,.50)*(.92+.16*texture2D(uNoise,vec2(a*7.,qe*.5+uAurT*.01)).g),sh*.86*step(0.,e)); }
     sky*=1.+((sk.b-.5)*.060+(sf.b-.5)*.055+(ridgeS-.45)*.055+(sf.a-.45)*.045)*(1.-.4*uDawn);
 
     // far country to the south-west
@@ -715,11 +747,13 @@ void main(){
     // sea ice, pancakes and brash, drifting on the set
     if(uIce>.004){
       vec2 iw=vec2((p.x+sj.x*.3)*z/F,min(E*F/max(dd+sj.y*.3,.0012),6000.))+rs*1.1;
-      float f1=texture2D(uNoise,iw/46.+uRip[2]*.5).a, f2=texture2D(uNoise,iw/163.+uRip[2]*.5+.31).a, lead=texture2D(uNoise,w*vec2(.0021,.0041)+uRip[2]*.12+.5).r;
-      float th=mix(.98,.13,pow(uIce,.62))+(lead-.42)*mix(.3,1.5,uIce), soft=.035+.5*farF;
+      float nigh=smoothstep(75.,28.,z); vec2 fu=iw/46.+uRip[2]*.5;
+      if(nigh>0.) fu+=((smoothTex(uNoise,iw/9.).rg-.5)*.34+(texture2D(uNoise,iw/2.6).rg-.5)*.075)/46.*nigh*2.2;       // near to, their edges are chewed
+      float f1=nigh>0.?smoothTex(uNoise,fu).a:texture2D(uNoise,fu).a, f2=texture2D(uNoise,iw/163.+uRip[2]*.5+.31).a, lead=texture2D(uNoise,w*vec2(.0021,.0041)+uRip[2]*.12+.5).r;
+      float th=mix(.98,.13,pow(uIce,.62))+(lead-.42)*mix(.3,1.5,uIce), soft=mix(.035,.022,nigh)+.5*farF;
       float a1=smoothstep(th,th+soft,f1+.07*(sg.b-.5)), a2=smoothstep(th+.08,th+.08+soft,f2);
       float fl=mix(a1,max(a1*.5,a2),smoothstep(90.,420.,z));
-      float rim=a1*(1.-smoothstep(th+soft,th+soft+.12,f1))*(1.-farF);
+      float rim=a1*(1.-smoothstep(th+soft,th+soft+mix(.12,.05,nigh),f1))*(1.-farF);
       vec3 icec=uAmb*.86+uKey*(.30*uMoon+.40*uDawn)*(.7+.6*f1);
       icec=mix(icec,uAmb*.50,smoothstep(.42,.72,texture2D(uNoise,iw/21.).g)*.55);
       icec=mix(icec,uAmb*.45+uKey*.74*max(uMoon,uDawn),rim*(.25+.55*max(uMoon,uDawn)));
@@ -760,11 +794,12 @@ void main(){
       col+=uKey*uMoon*(1.-uDawn)*cl*(dab*(.20+.72*path)*(path*.9+.1*wide)+path*.13+wide*.055+sheen*.05+spark*.22)*(1.-.40*uIce);
     }
     // dawn on the water: the colour of the sky where the faces lie back, the dark of the sea where they stand up
-    if(uDawn>.01){ float cx=p.x-uDawnX, wide=exp(-pow(cx/(.80+.7*dd),2.)), path=exp(-pow(cx/(.09+.46*dd),2.)), day=smoothstep(.1,.65,uDawn);
+    if(uDawn>.01){ float cx=p.x-uDawnX, wide=exp(-pow(cx/(.80+.7*dd),2.)), path=exp(-pow(cx/(.075+.30*dd),2.)), day=smoothstep(.1,.65,uDawn), full=smoothstep(.45,1.,uDawn);
       float fine=texture2D(uWaves,w/7.1+uRip[0]*2.1).b;
       float dab=smoothstep(.40,.62,.5+(t2.b-.5)*.6+.40*(ss.a-.45)+.22*(sg.b-.5)+(fine-.5)*.45);
       vec3 gold=mix(vec3(.98,.66,.36),vec3(1.,.82,.58),smoothstep(.5,1.,uDawn));
-      col+=gold*day*(uClear+.30*uCloud)*(wide*(.05+.17*dab)*exp(-dd*2.2)+path*(.06+.34*dab*mix(.35,1.,smoothstep(.4,1.,uDawn))))*(1.-.35*uIce); }
+      col+=gold*day*(uClear+.30*uCloud)*(wide*(.03+.15*dab)*mix(.45,1.,full)*exp(-dd*mix(5.,2.4,full))+path*(.05+.42*dab*mix(.45,1.,full)))*(1.-.35*uIce); }
+    col+=vec3(.12,.30,.19)*uAurora*uClear*exp(-dd*4.6)*(.12+.75*smoothstep(.42,.66,ss.a*.5+sg.a*.5))*.42;
     // starlight lies on still water
     col+=vec3(.075,.105,.112)*(1.-uHum*.8)*(1.-uMoon)*(1.-uDawn)*uClear*(exp(-dd*4.)*(.45+1.0*ss.a)+.8*exp(-pow((p.x-uBandX-.2)/.30,2.))*smoothstep(.45,.75,sg.a*.5+ss.b*.5)*exp(-dd*2.));
 
@@ -879,7 +914,7 @@ void main(){
     }
     k=vec2(k.x-k.y*uBoat.z*.05,k.y+k.x*uBoat.z*.05)+(sf.rg-.5)*vec2(.10,.06); float a=px*.9/m;
     float sheer=.95+.045*k.x+.020*k.x*k.x, bow=4.3+.55*k.y, stern=-3.9-.08*k.y;
-    float hull=smoothstep(a,-a,k.y-sheer)*smoothstep(-.1,.12,k.y+(ss.a-.5)*.3)*smoothstep(a,-a,k.x-bow)*smoothstep(-a,a,k.x-stern);
+    float hull=smoothstep(a,-a,k.y-sheer)*smoothstep(-.1,.12,k.y+(ss.a-.5)*.3)*smoothstep(a,-a,k.x-bow)*smoothstep(-a,a,k.x-stern)*step(k.y,2.2);
     float house=smoothstep(a,-a,abs(k.x+1.7)-.95+.06*k.y)*smoothstep(a,-a,k.y-2.75)*step(.6,k.y);
     float roof=smoothstep(a,-a,abs(k.x+1.62)-1.2)*smoothstep(a,-a,abs(k.y-2.80)-.09);
     float mast=smoothstep(a+.03,.03-a*.5,abs(k.x+.55))*step(.9,k.y)*step(k.y,4.3);
@@ -897,71 +932,89 @@ void main(){
     float under=(HZ-E*m)-p.y; if(under>0.) col+=LAMP*.46*exp(-pow((p.x-uBoat.x+.55*m+(ss.r-.5)*.05*(1.+under*5.))/(.007+under*.06),2.))*exp(-under*7.)*(.2+1.1*ss.a)*uBoat.y;
   }
 
-  // ---------------------------------------------------------------- her back, sixty metres off
+  // ---------------------------------------------------------------- her back
   float hide=0.;
   if(uBack>.002){
-    float m=F/BACKZ; vec2 b=vec2(p.x-uBackX,p.y-(HZ-E*m))/m+(ss.rg-.5)*vec2(.22,.12)+(sg.rg-.5)*vec2(.12,.07);
-    if(abs(b.x)<46.&&b.y<24.&&b.y>-17.){
-      float x=b.x, sink=(1.-uBack)*11.5, prof=backLine(x), top=prof-sink, wl=(texture2D(uNoise,vec2(x*.035+uRip[1].x*2.,.4)).r-.5)*.8;
+    float m=F/uBackZ; vec2 raw=vec2(p.x-uBackX,p.y-(HZ-E*m))/m, b=raw+(ss.rg-.5)*vec2(.16,.08)+(sg.rg-.5)*vec2(.10,.05);
+    if(abs(b.x)<48.&&b.y<24.&&b.y>-17.){
+      float x=b.x, sink=(1.-uBack)*11.5-uRoll.x-uRoll.y*x, prof=backLine(x), top=prof-sink, wl=(texture2D(uNoise,vec2(x*.035+uRip[1].x*2.,.4)).r-.5)*.8;
       float aa=px*.8/m, in_=smoothstep(-aa,aa,top-b.y)*smoothstep(-.10,.10,b.y-wl)*(1.-rock); hide=in_;
-      float v=sat((b.y+sink)/max(prof,.5)), ny=v*v*.55+v*.45, nz=sqrt(max(0.,1.-ny*ny)), nx=clamp(-(backLine(x+.5)-backLine(x-.5)),-1.,1.)*(.35+.65*v);
-      vec3 bn=normalize(vec3(nx,ny+.08,nz));
       float day=max(uMoon*(1.-uDawn)*(uClear+.5*uCloud+.25*uStorm+.15*uSnow),uDawn*(uClear+.5*uCloud+.4));
-      // skin: slate, mottled, old scars raked along it, a scatter of barnacles
-      vec2 sq=vec2(x*.030,b.y*.052+x*.004); float mot=texture2D(uNoise,sq).g, fineN=texture2D(uNoise,sq*4.3+.3).r;
-      float s1=abs(b.y+sink-3.2-.10*x+1.4*texture2D(uNoise,vec2(x*.02,.7)).r-1.), s2=abs(b.y+sink-6.2+.13*x-1.2*texture2D(uNoise,vec2(x*.03,.2)).g);
-      float scar=smoothstep(.13,.0,s1)*smoothstep(2.,5.,x)*smoothstep(17.,12.,x)+smoothstep(.10,.0,s2)*smoothstep(-13.,-10.,x)*smoothstep(1.,-3.,x)*.8;
-      float cell=texture2D(uNoise,vec2(x*.115,b.y*.125)+.21).a, crust=smoothstep(.50,.72,cell)*smoothstep(.56,.72,texture2D(uNoise,vec2(x*.022+.6,b.y*.03+.1)).g+.10*(1.-v));
-      vec3 bc=mix(uDeep*.42,uDeep*.62+uAmb*.20,.25+.75*sat(ny+.5*(mot-.5)));
-      bc*=.82+.36*mot; bc+=(uAmb*.24+uKey*.10*day)*scar; bc=mix(bc,uAmb*.42+uKey*.10*day,crust*.55);
-      // she is wet, and the sky lies on the upper turn of her
-      vec4 bs=texture2D(uStroke,vec2(x*.0125+.2,v*.20+x*.0016)), bf=texture2D(uStroke,vec2(x*.034+.6,v*.52+x*.004));   // strokes that go round her, not across the picture
-      vec3 over=mix(skyBase(p.x,.12+.38*ny),mix(uCD,uCL,.5),.7*uCloud+.8*uStorm+.6*uSnow);
-      float band=smoothstep(.40,.74,ny+.34*(bs.b-.5)+.18*(bf.b-.5)), gloss=band*(.45+.55*smoothstep(.30,.62,bf.a*.6+fineN*.4));
-      bc*=1.+(bs.b-.5)*.42+(bf.a-.45)*.30;
-      bc=mix(bc,over*(1.05+.35*day),gloss*.66);
-      bc*=mix(.72,1.,smoothstep(.10,.55,v));
-      // the lit edge along the top, strongest on the shoulder nearest the light
-      float rim=(top-b.y), li=sat(.62-nx*1.2-(x+6.)*.014);
-      bc+=uKey*day*li*(.80*smoothstep(.34+.42*fineN,.0,rim)+.36*exp(-max(rim,0.)*.80)*(.45+.7*sg.a));
-      bc+=uAmb*.34*smoothstep(.45,.0,rim);
-      // light off broken water, thrown up from below, and the warmth of one window on the side of her that faces it
-      bc+=uAmb*(.12+.16*day)*smoothstep(3.6,.0,b.y)*(.15+1.1*smoothstep(.35,.65,bf.a*.5+ss.a*.5));
-      bc+=vec3(.90,.68,.46)*uHum*(1.-uDawn*.8)*nz*.040*exp(-pow((x-9.)/9.,2.))*(.55+.9*mot);
-      // water still running off
-      float run=(p.x-uBackX)/m*.15+nx*b.y*.05, sheet=texture2D(uNoise,vec2(run,b.y*.022+uSeas*.09)).g*.6+texture2D(uNoise,vec2(run*2.7,b.y*.05+uSeas*.17)).r*.4;
-      float pour=smoothstep(.64-.12*uBlow.z,.82-.10*uBlow.z,sheet+.10*(ss.a-.5)+.10*(fineN-.5))*(.25+.75*uBlow.z)*smoothstep(1.,.62,v)*mix(.55,1.,smoothstep(.0,.45,v));
-      bc=mix(bc,uAmb*.92+uKey*.34*day,pour*(.22+.50*uBlow.z));
-      bc*=1.+(ss.b-.5)*.13+(sg.b-.5)*.10;
-      float hzb=1.-exp(-62.*(uSnow*.0052+uStorm*.0040+uFog*.015));
-      col=mix(col,mix(bc,mix(uHor,uMid,.25),hzb),in_);
-      // her shadow, lying toward us on the water, and the light broken round it
-      float dn=max(-b.y,0.), mir=backLine(x+(ss.r-.5)*3.*(1.+dn*.12)+(sg.r-.5)*2.)-sink, sh=step(b.y,.4)*smoothstep(-.4,1.6,mir-dn*1.25)*exp(-dn*.085);
-      col=mix(col,uDeep*.50+uAmb*.05,sh*(.62+.35*ss.a)*(1.-hzb));
-      col+=(uAmb*.10+uKey*.20*day)*sh*smoothstep(.62,.80,sg.a*.6+ss.b*.45)*exp(-dn*.25);
-      // white water where she leaves the sea: a ragged hem, thick where she is moving and gone in places where she is not
-      { vec2 b0=vec2(p.x-uBackX,p.y-(HZ-E*m))/m; float d0=max(-b0.y,0.), zw=E*F/max(E*m+d0*m,.02); vec2 fw=vec2(b0.x,zw);
-        float n4=texture2D(uNoise,fw*vec2(.040,.034)+uSeas*.004).g, n6=texture2D(uNoise,fw*vec2(.115,.080)-uSeas*.006).r, n5=texture2D(uNoise,fw*vec2(.030,.034)-uSeas*.004+(vec2(n4,n6)-.5)*.14).a;
-        float at=smoothstep(.0,1.4,backLine(b0.x*.95)-sink), hem=(.10+1.25*n4*n4+2.6*uBlow.z*n4)*smoothstep(.30,.56,n4+.35*uBlow.z);
-        float up=b0.y-wl, line=smoothstep(hem,hem*.35,abs(up+.12)*(up>0.?1.6:.62)+(n6-.5)*.9*(.4+uBlow.z));
-        float web=smoothstep(.16,.02,n5)*smoothstep(.42,.64,n4+.2*(sg.a-.45))*exp(-d0*.42)*step(up,.1)*.55;
-        col=mix(col,uAmb*.92+uKey*.30*day+.02,sat(line*(.55+.6*n6)+web)*at*smoothstep(.0,.12,uBack)*.92*(1.-hzb)); }
+      float hzb=1.-exp(-uBackZ*(uSnow*.0052+uStorm*.0040+uFog*.015));
+      float cl=texture2D(uNoise,vec2(x*.021+.3,uSeas*.007)).r;                                                 // where the water happens to be coming off her
+      float falls=0.;
+      if(in_>.001){
+        // she is a barrel: v goes up her side, ang round it
+        float v=sat((b.y+sink)/max(prof,.5)), ang=asin(v)+uRoll.z, slope=(backLine(x+.6)-backLine(x-.6))/1.2+uRoll.y;
+        vec4 bs=texture2D(uStroke,vec2(x*.0125+.2,ang*.15+x*.0016)), bf=texture2D(uStroke,vec2(x*.031+.6,ang*.40+x*.004));   // strokes that go round her, not across the picture
+        vec2 sq=vec2(x*.030,ang*.30+x*.004); float mot=texture2D(uNoise,sq).g, fineN=texture2D(uNoise,sq*4.3+.3).r;
+        vec3 bn=normalize(vec3(-slope*(.25+.75*v),v,sqrt(max(0.,1.-v*v))));
+        vec3 bw=normalize(bn+vec3((bf.a-.45)*.20,(bs.b-.5)*.16+(bf.b-.5)*.16,(fineN-.5)*.22));                  // the film of water on her is not smooth
+        // skin: nearly black, old scars raked along it, a scatter of barnacles, a scrape of somebody's paint
+        float s1=abs(ang*7.-3.0-.10*x+1.4*texture2D(uNoise,vec2(x*.02,.7)).r-1.), s2=abs(ang*7.-6.0+.13*x-1.2*texture2D(uNoise,vec2(x*.03,.2)).g);
+        float scar=smoothstep(.12,.0,s1)*smoothstep(2.,5.,x)*smoothstep(17.,12.,x)+smoothstep(.10,.0,s2)*smoothstep(-13.,-10.,x)*smoothstep(1.,-3.,x)*.8;
+        float cell=texture2D(uNoise,vec2(x*.115,ang*.9)+.21).a, crust=smoothstep(.52,.74,cell)*smoothstep(.58,.74,texture2D(uNoise,vec2(x*.022+.6,ang*.2+.1)).g+.10*(1.-v));
+        vec3 bc=uDeep*(.24+.16*mot)+uAmb*(.030+.17*v*v*smoothstep(.05,.95,bs.b*.6+bf.a*.5))+uKey*.05*day*v*v*sat(.5-slope);
+        bc+=(uAmb*.13+uKey*.05*day)*scar; bc=mix(bc,uAmb*.26+uKey*.06*day,crust*.5);
+        // wet: the sky lies on her only where she turns away from you
+        float fres=.015+.80*pow(sat(1.-bw.z),4.2); vec3 R=vec3(2.*bw.z*bw.x,2.*bw.z*bw.y,1.-2.*bw.z*bw.z);
+        vec3 over=mix(skyBase(p.x+R.x*.5,clamp(R.y/max(.25,R.z)*.5,.02,.5)),mix(uCD,uCL,.45),.7*uCloud+.8*uStorm+.6*uSnow);
+        bc=mix(bc,over,fres*(.70+.3*bf.a));
+        // the light is behind her and to the left, so it runs along her edge and breaks on the shoulder that faces it
+        vec2 lp=mix(uMoonP,vec2(uDawnX,HZ+.10),smoothstep(.2,.5,uDawn))-vec2(0.,HZ);
+        vec3 Hh=normalize(vec3(lp.x-p.x*.35,lp.y,F*.10)); float sp=sat(dot(bw,Hh)), rim=top-b.y, li=sat(dot(normalize(vec2(-slope,1.)),vec2(-.66,.75))*1.15);
+        float sheen=pow(sp,9.), glint=smoothstep(.42,.80,sheen*1.15+.46*(bf.a-.45)+.34*(bs.b-.5)+.26*(fineN-.5))*smoothstep(.40,.85,v)*smoothstep(.10,.45,sheen);
+        bc+=uKey*mix(vec3(1.),vec3(.98,.80,.56),uDawn)*day*(glint*.50+sheen*.07+smoothstep(.10+.34*li*bf.a,.01,rim)*(.05+.85*li*li)*smoothstep(.15,.6,fineN+.5*li)+.10*exp(-max(rim,0.)*.9)*li*(.4+bf.a));
+        // the warmth of one window on the side of her that faces it
+        bc+=vec3(.90,.66,.42)*uHum*(1.-uDawn*.8)*bn.z*.030*exp(-pow((x-9.)/8.,2.))*(.4+1.1*bf.a);
+        // water going back where it came from: threads that follow the round of her, in curtains where there is much of it
+        float ru=x-bn.x*2.2*(1.-v), t0=texture2D(uNoise,vec2(ru*.085+.02*sin(ang*7.+x*.6),ang*.22+uSeas*.13)).g, t1=texture2D(uNoise,vec2(ru*.27,ang*.50+uSeas*.30)).r, t2b=texture2D(uNoise,vec2(ru*.75,ang*.9+uSeas*.55)).r;
+        falls=smoothstep(.62,.80,t0*.34+t1*.38+t2b*.28+.40*(cl-.5)+.15*uBlow.z)*smoothstep(1.,.90,v)*smoothstep(.25,.60,texture2D(uNoise,vec2(ru*.16,ang*.55+uSeas*.45)).g+.35*(1.-v));
+        bc=mix(bc,uAmb*.62+uKey*.42*day*(.35+.65*li)+.01,falls*(.05+.62*uBlow.z)*(.45+.55*(1.-v)));
+        bc*=mix(.70,1.,smoothstep(.0,.30,v+.5*uBlow.z));
+        bc*=1.+(ss.b-.5)*.10+(sg.b-.5)*.08;
+        col=mix(col,mix(bc,mix(uHor,uMid,.25),hzb),in_);
+      }
+      // what she does to the water in front of her: her own dark lying on it
+      float dn=max(-b.y,0.), mir=backLine(x+(ss.r-.5)*3.*(1.+dn*.12)+(sg.r-.5)*2.)-sink, sh=step(b.y,.4)*smoothstep(-.4,1.6,mir-dn*1.25)*exp(-dn*.080);
+      col=mix(col,uDeep*.34+uAmb*.03,sh*(.70+.30*ss.a)*(1.-hzb)*(1.-rock));
+      // and the white where she cuts it. Ground distances, so the lace lies flat
+      { float d0=max(-raw.y,0.), zw=E*F/max(E*m+d0*m,.02), D=max(uBackZ-zw,0.); vec2 fw=vec2(raw.x*zw/uBackZ,zw);
+        float n4=texture2D(uNoise,fw*vec2(.036,.050)+uSeas*vec2(.003,.006)).g, n6=texture2D(uNoise,fw*vec2(.13,.17)-uSeas*vec2(.004,.010)).r, n5=texture2D(uNoise,fw*vec2(.045,.060)+uSeas*vec2(-.003,.005)+(vec2(n4,n6)-.5)*.10).a;
+        float edge=backLine(raw.x)-sink, at=smoothstep(-.6,.9,edge), go=sat(uChurn+.6*uBlow.z), nose=exp(-pow((raw.x+24.)/5.,2.));
+        float ht=min(.10+.60*n4*n4*n6*2.+go*(.35+2.4*n6*n4+1.2*falls)+.6*nose*n6,.12+.50*max(edge,0.)), up=raw.y-wl;                          // thrown up against her
+        float n7=texture2D(uNoise,vec2(raw.x*.42,raw.y*.30+uSeas*.05)).r, wall=smoothstep(ht,ht*.55,max(up,0.)+((n6-.5)*.5+(n7-.5)*.8)*(.12+.8*ht))*step(-.10,up)*mix(smoothstep(.34,.50,n4*.55+n6*.45),1.,go);
+        float apW=(1.6+3.*n4+go*13.*(.4+n4)+3.*nose), apron=smoothstep(apW,0.,D)*step(up,.05);
+        float lace=step(up,.05)*mix(smoothstep(.24,.03,n5)*smoothstep(.36,.60,n4*.6+n6*.4+.15*(sg.a-.45)),1.,smoothstep(.62,1.,apron+.45*(n6-.5)+.2*(n4-.5)))*smoothstep(.02,.35,apron+.25*(n6-.5));
+        vec3 fc=uAmb*mix(.86,.62,uDawn)+uKey*.36*day+.02; fc*=.70+.46*n6+.18*(sg.a-.45);
+        col=mix(col,fc,sat(max(wall*(.55+.7*n6),lace*.86))*at*smoothstep(.0,.10,uBack)*(1.-hzb)*(1.-rock)); }
       // rings going out from her
       float rg=length(vec2(x/31.,dn/8.6)); float ring=smoothstep(.55,.95,sin(rg*17.-uSeas*1.25+ss.r*1.4)*.5+.5)*smoothstep(1.0,1.15,rg)*smoothstep(2.0,1.2,rg)*step(b.y,-.6);
-      col+=(uAmb*.12+uKey*.12*day)*ring*uBack*(.3+ss.a)*(1.-hzb);
+      col+=(uAmb*.10+uKey*.12*day)*ring*uBack*(.3+ss.a)*(1.-hzb)*(1.-rock);
     }
-    // and she breathes
+    // and she breathes: it goes up in a second and hangs about for ten
     if(uBlow.y>.004){
-      float a=uBlow.x; vec2 c=vec2(p.x-uBackX,p.y-(HZ-E*m))/m-vec2(-18.2,3.6-(1.-uBack)*11.5); c.y-=a*1.8;
-      float ht=10.5*(1.-exp(-a*11.))+2.*a, lean=c.y*(.08+.50*a)+a*6., wd=.22+max(c.y,0.)*(.20+.10*a)+a*3.2;
-      if(c.y>-1.&&c.y<ht+5.&&abs(c.x-lean)<wd*3.2){
-        vec2 tq=vec2(c.x-lean,c.y); float t0=texture2D(uNoise,tq*vec2(.045,.038)-vec2(0.,a*.50)).g, t1=texture2D(uNoise,tq*vec2(.12,.10)-vec2(.2,a*1.2)).r, t=t0*.6+t1*.4;
-        float side=abs(c.x-lean+(t1-.5)*wd*1.5)/wd, hh=c.y/ht+(t0-.5)*.55;
-        float d=(1.-smoothstep(.25,1.35,side))*(1.-smoothstep(.55,1.12,hh))*smoothstep(-.4,.5,c.y);
-        float dens=smoothstep(.10,.75,d*(.55+.95*t)+.08*(sf.a-.45)*d)*pow(1.-a,1.1)*uBlow.y*mix(1.,.72,smoothstep(.2,1.,hh));
-        vec3 bl=uAmb*.92+uKey*(.44*uMoon*(uClear+.5*uCloud)+.46*uDawn)+LAMP*.05*uHum+.05;
-        col=mix(col,bl,dens*.82);
+      float a=uBlow.x; vec2 c=raw-vec2(-17.4,3.9-(1.-uBack)*11.5+uRoll.x-17.*uRoll.y);
+      float ht=12.5*(1.-exp(-a*13.))+3.*a, drift=a*7.+c.y*a*.55; c.x-=drift; float wd=.75+max(c.y,0.)*(.20+.13*a)+a*3.4;
+      if(c.y>-1.&&c.y<ht+6.&&abs(c.x)<wd*3.4){
+        float w0=texture2D(uNoise,c*vec2(.030,.026)+vec2(.1,-a*.22)).r; vec2 cw=c+(w0-.5)*vec2(3.2,2.4)*sat(c.y*.25);
+        float f0=texture2D(uNoise,cw*vec2(.062,.050)-vec2(0.,a*.55)).g, f1=texture2D(uNoise,cw*vec2(.17,.13)-vec2(.2,a*1.1)).r, f=f0*.62+f1*.38;
+        float side=abs(cw.x)/wd, hh=cw.y/ht, d=(1.-smoothstep(.10,1.25,side))*(1.-smoothstep(.45,1.15,hh))*smoothstep(-.4,.5,c.y)*(1.+.8*exp(-max(c.y,0.)*.5));
+        float dens=smoothstep(.16,.60,d*(.40+1.2*f))*pow(1.-a,1.2)*uBlow.y;
+        float lit=sat(.5+(f0-texture2D(uNoise,(cw+vec2(-1.1,.9))*vec2(.062,.050)-vec2(0.,a*.55)).g)*3.);         // the light comes through it from the far side
+        vec3 bl=uAmb*(.62+.25*lit)+uKey*(.80*uMoon*(uClear+.5*uCloud)*(1.-uDawn)+.60*uDawn)*(.35+.65*lit)+LAMP*.04*uHum+.02;
+        col=mix(col,max(bl,col*1.10+.025),dens*.88);                                                              // never darker than what is behind it: it is breath, not smoke
       } }
+  }
+  // where she was: a flat round place, with the last of the white going in towards the middle of it
+  if(uWake.x>.003&&e<0.){ float off=(1.-rock)*(1.-hide);
+    float zw=E*F/max(dd,.02); vec2 k=vec2((p.x-uBackX)*zw/F,zw-uBackZ)/vec2(25.,11.); float n4=texture2D(uNoise,k*vec2(.55,.30)+.3).g, n5=texture2D(uNoise,k*vec2(1.1,.55)+uSeas*.004+(n4-.5)*.1).a;
+    float r=length(k)+.30*(n4-.5), R=1.12-.75*uWake.y, s=smoothstep(R,R-.22,r);
+    float day=max(uMoon*(1.-uDawn)*(uClear+.5*uCloud),uDawn*(uClear+.5*uCloud+.3));
+    col=mix(col,mix(uDeep*.8,skyBase(p.x,.12),.36+.12*ss.b),s*uWake.x*.92*off);
+    float n6=texture2D(uNoise,k*vec2(2.3,.9)-uSeas*.003).r, patchy=smoothstep(.46,.66,n4*.55+n6*.45+.20*(sg.a-.45));
+    float foam=(smoothstep(.20,.02,n5)*.8+.5*smoothstep(.55,.72,n6))*patchy*smoothstep(R+.35,R-.05,r)*smoothstep(.10,.75,r/max(R,.1)+.4*uWake.y);
+    col=mix(col,uAmb*.80+uKey*.32*day,sat(foam*(.9+1.3*sg.a))*uWake.x*(1.-.4*uWake.y)*.90*off);
   }
 
   // ---------------------------------------------------------------- snow and sleet, the far half of it
@@ -978,19 +1031,19 @@ void main(){
     }
     col=mix(col,uAmb*.74+uKey*.34+.04,far2*.46*(1.-uStorm*.5)*smoothstep(.05,.45,p.y));
     for(int i=0;i<6;i++){
-      float fi=float(i), sc=i==5?3.6:mix(50.,9.5,fi/4.);
+      float fi=float(i), sc=i==5?5.2:mix(58.,15.,fi/4.);
       vec2 dir=normalize(mix(vec2(.30+.04*fi,-1.),vec2(1.,-.36),uStorm));
       vec2 pp=p+vec2(sin(p.y*5.+uSnowT*.7+fi*2.)*.018*uSnow,0.);
       vec2 a=vec2(dot(pp,vec2(-dir.y,dir.x)),dot(pp,dir)-uSnowT*(.050+.046*fi)*(1.+uStorm*5.));
       a*=sc*vec2(1.,mix(1.,.20,uStorm));
       vec2 id=floor(a), fr2=fract(a)-.5; float hs=hash(id+fi*17.3);
-      if(hs<(i==5?.16:mix(.42,.15,fi/4.))*fall*(i<3?.45+1.1*cur:1.)){
+      if(hs<(i==5?.055:mix(.42,.17,fi/4.))*fall*(i<3?.45+1.1*cur:1.)){
         vec2 o=(vec2(hash(id+3.1+fi),hash(id+7.7+fi))-.5)*.62;
         vec2 dv=(fr2-o)/vec2(1.,mix(1.,.20,uStorm)); dv.y*=mix(1.,.22,uStorm);
-        float R=(.07+.13*hash(id+11.))*mix(1.,.42,uStorm); if(i==5) R*=1.15;
-        float len=length(dv*vec2(1.,1.+.5*hs))*(.72+.7*texture2D(uNoise,dv*.32+hs*7.).g);
-        float v=smoothstep(R,R*(i==5?.0:.5),len)*mix(.38,.92,min(fi,4.)/4.)*mix(1.,.55,uStorm);
-        if(i<3) fa=max(fa,v); else if(i<5) fn=max(fn,v); else soft=max(soft,v*.42);
+        float R=(.06+.10*hash(id+11.)*hash(id+4.7))*mix(1.,.55,uStorm); if(i==5) R*=.62;
+        float len=length(dv*vec2(1.,1.+.5*hs))*(.86+.28*sin(atan(dv.y,dv.x+1e-4)*2.+hs*40.)*hash(id+2.2)+.06);
+        float v=smoothstep(R,R*(i==5?.0:.38),len)*mix(.42,.84,min(fi,4.)/4.)*mix(1.,.55,uStorm);
+        if(i<3) fa=max(fa,v); else if(i<5) fn=max(fn,v); else soft=max(soft,v*.34);
       }
     }
     col=mix(col,uAmb*.80+uKey*.40+.06,fa*.88);
@@ -1004,7 +1057,7 @@ void main(){
       float zt=mix(${RAIL_Z.toFixed(1)},${ENTRY_Z.toFixed(1)},pow(t,1.9)), k=(1./zt-1./${ENTRY_Z.toFixed(1)})/(1./${RAIL_Z.toFixed(1)}-1./${ENTRY_Z.toFixed(1)});
       float y=mix(b.y,a.y,mix(1.-t,k,.42*(1.-.75*uTaut)))-s*4.*t*(1.-t)*.06+tr;
       float dyx=(a.y-b.y)/(a.x-b.x)*1.1, d=abs(p.y-y)/sqrt(1.+dyx*dyx);
-      float wd=max(.0032*mix(1.,.34,t),px*.55), al=smoothstep(wd+px*.7,wd-px*.35,d)*mix(1.,.80,t)*(1.-hide*step(BACKZ,zt));
+      float wd=max(.0032*mix(1.,.34,t),px*.55), al=smoothstep(wd+px*.7,wd-px*.35,d)*mix(1.,.80,t)*(1.-hide*step(uBackZ,zt));
       vec3 cc=uAmb*.16+uDeep*.30; float up=smoothstep(-wd,wd,(p.y-y));
       cc=mix(cc,uAmb*.62+uKey*(.35*uMoon+.4*uDawn),up*.62); cc+=LAMP*.10*uHum*(1.-t);
       cc=mix(cc,uAmb*1.05+uKey*.2,uRime*up*.7);
@@ -1082,19 +1135,19 @@ void main(){
   vec2 vg=(uv-.5)*vec2(1.,1.05); col*=1.-.24*pow(dot(vg,vg)*2.,1.6);
   col=col/(1.+max(vec3(0.),col-.74)*.55);
   gl_FragColor=vec4(col*uLid,1.);
-}`.replace(/ROCKZ/g, ROCK_Z.toFixed(1)).replace(/SHIPZ/g, SHIP_Z.toFixed(1)).replace(/BACKZ/g, BACK_Z.toFixed(1));
+}`.replace(/ROCKZ/g, ROCK_Z.toFixed(1)).replace(/SHIPZ/g, SHIP_Z.toFixed(1));
 
 // ------------------------------------------------------------------ the scene's own clockwork
-const DEFAULTS = { view: 'window', glass: 1, weather: 'clear', moon: 0.9, ice: 0, ship: null, boat: null, lampDepth: null, hum: 1, dawn: 0, swell: 0.2, surfaced: 0 };
+const DEFAULTS = { view: 'window', glass: 1, weather: 'clear', moon: 0.9, ice: 0, ship: null, boat: null, lampDepth: null, hum: 1, dawn: 0, swell: 0.2, surfaced: 0, aurora: 0, moonLow: 0 };
 // seconds to do about two thirds of the way
-const EASE = { weather: 3.2, moon: 3, ice: 4, hum: 0.22, humUp: 0.7, dawn: 6, swell: 4, surfaced: 3.4, lamp: 1.6, lampOn: 0.7, shipSeen: 1.6, rime: 9 };
+const EASE = { weather: 3.2, moon: 3, ice: 4, hum: 0.22, humUp: 0.7, dawn: 6, swell: 4, surfaced: 3.4, aurora: 4, lamp: 1.6, lampOn: 0.7, shipSeen: 1.6, rime: 9 };
 // wind waves: length in metres, heading, share of the height, speed factor
 const SWELL = [[112, 1.22, 0.36], [67, 0.92, 0.27], [41, 1.80, 0.19], [25, 0.70, 0.11], [14, 1.5, 0.07]];
 
 export function createScene(canvas, options = {}) {
   const mq = options.reducedMotion === undefined && typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   const still = () => options.reducedMotion ?? !!(mq && mq.matches);
-  const want = { ...DEFAULTS }, cur = { clear: 1, cloud: 0, snow: 0, storm: 0, fog: 0, moon: 0.9, ice: 0, hum: 1, dawn: 0, swell: 0.2, surfaced: 0, lamp: 0, lampOn: 0, shipX: 0, shipV: 0, shipSeen: 0, boatX: 0, boatSeen: 0, tow: 0, rime: 0, slick: 0, slickX: 0, wet: 0, glass: 1 };
+  const want = { ...DEFAULTS }, cur = { clear: 1, cloud: 0, snow: 0, storm: 0, fog: 0, moon: 0.9, ice: 0, hum: 1, dawn: 0, swell: 0.2, surfaced: 0, lamp: 0, lampOn: 0, shipX: 0, shipV: 0, shipSeen: 0, boatX: 0, boatSeen: 0, tow: 0, rime: 0, slick: 0, slickX: 0, wet: 0, glass: 1, phase: 0.9, low: 0, over: 1, aurora: 0, churn: 0, wake: 0, shut: 0, dive: 0 };
   const T = { sea: 0, snow: 0, cups: 0, tw: 0, c1: [0.13, 0.4], c2: [0.7, 0.2], breath: 1.6, rip: [[0, 0], [0, 0], [0, 0]], ph: SWELL.map((_, i) => i * 1.9), flick: 0 };
   const slick = { on: 0, x: 0 };
   let fresh = true, dirty = true, dead = false, lay = layoutFor(3.5), view_ = 'window', lid = 1, W = 0, H = 0, scale = 1, view = null, slow = 0, seen = 0, skip = 0, every = 1, since = -1.5, tries = 0, held = 0;
@@ -1102,8 +1155,11 @@ export function createScene(canvas, options = {}) {
   function set(part, how = {}) {
     if (!part) return;
     const n = (v, d) => typeof v === 'number' && isFinite(v) ? clamp(v) : d;
+    if (how.instant && 'weather' in part && 'moon' in part) want.aurora = want.moonLow = 0;   // another evening, unless it says otherwise
     if (WEATHERS.includes(part.weather)) want.weather = part.weather;
-    for (const k of ['moon', 'ice', 'hum', 'dawn', 'swell', 'surfaced', 'glass']) if (k in part) want[k] = n(part[k], want[k]);
+    for (const k of ['moon', 'ice', 'hum', 'dawn', 'swell', 'surfaced', 'glass', 'aurora', 'moonLow']) if (k in part) want[k] = n(part[k], want[k]);
+    // a moon that loses most of her light while you watch has a cloud over her; she has not changed her shape
+    if ('moon' in part && (fresh || how.instant || want.moon > cur.phase * 0.6 || cur.phase < 0.02) && want.moon > 0) cur.phase = want.moon;
     if ('lampDepth' in part) want.lampDepth = part.lampDepth == null ? null : n(part.lampDepth, 0);
     if ('ship' in part) want.boat = part.ship && part.ship.kind === 'boat' ? { x: n(part.ship.x, .4) } : part.ship && part.ship.tow ? { tow: true } : null;   // on a rope she goes where the ship goes, ahead of her
     if ('ship' in part) { const x = part.ship && part.ship.kind !== 'boat' && n(part.ship.x, null); if (x == null) want.ship = null; else { if (want.ship == null && cur.shipSeen < 0.05) { cur.shipX = x; cur.shipV = 0; } want.ship = { x }; } }
@@ -1115,7 +1171,8 @@ export function createScene(canvas, options = {}) {
   function settle() {
     if (view_ !== want.view) look();
     for (const w of WEATHERS) cur[w] = w === want.weather ? 1 : 0;
-    for (const k of ['moon', 'ice', 'hum', 'dawn', 'swell', 'surfaced']) cur[k] = want[k];
+    for (const k of ['moon', 'ice', 'hum', 'dawn', 'swell', 'surfaced', 'aurora']) cur[k] = want[k];
+    cur.low = want.moonLow; cur.over = 1; cur.churn = cur.wake = cur.shut = cur.dive = 0;
     if (want.lampDepth != null) cur.lamp = want.lampDepth; cur.lampOn = want.lampDepth == null ? 0 : 1;
     if (want.ship) cur.shipX = want.ship.x; cur.shipV = 0; cur.shipSeen = want.ship ? 1 : 0;
     if (want.boat) { cur.tow = want.boat.tow ? 1 : 0; if (!cur.tow) cur.boatX = want.boat.x; } cur.boatSeen = want.boat ? 1 : 0;
@@ -1138,7 +1195,12 @@ export function createScene(canvas, options = {}) {
     if (view_ !== want.view) { moving = true; lid = Math.max(0, lid - dt / 0.45); if (lid === 0) look(); } else if (lid < 1) { moving = true; lid = Math.min(1, lid + dt / 0.7); }
     const go = (k, to, tau) => { const d = to - cur[k]; if (Math.abs(d) < 5e-4) { cur[k] = to; return; } cur[k] += d * (1 - Math.exp(-dt / tau)); moving = true; };
     for (const w of WEATHERS) go(w, w === want.weather ? 1 : 0, EASE.weather);
-    for (const k of ['moon', 'ice', 'dawn', 'swell', 'surfaced']) go(k, want[k], EASE[k]);
+    const was = cur.surfaced; for (const k of ['moon', 'ice', 'dawn', 'swell', 'surfaced', 'aurora']) go(k, want[k], EASE[k]);
+    if (Math.abs(want.moonLow - cur.low) > 0.004) { go('over', 0, 1.1); if (cur.over < 0.03) cur.low = want.moonLow; } else go('over', 1, 2.4);   // hours have gone by: a cloud passes, and she is lower
+    { // how hard she is working the water, and what she leaves on it
+      const v = (cur.surfaced - was) / Math.max(dt, 1e-3); cur.churn = Math.max(cur.churn * Math.exp(-dt / 2.2), Math.min(1, Math.abs(v) * 6));
+      cur.dive = v < -0.002 ? 1 : v > 0.002 ? -1 : cur.dive;
+      if (want.surfaced > 0.5) { cur.wake = Math.max(cur.wake, smooth(0.3, 0.9, cur.surfaced)); cur.shut = 0; } else if (cur.wake > 0) { moving = true; if (cur.surfaced < 0.3) { cur.shut = Math.min(1, cur.shut + dt / 16); cur.wake = 1 - smooth(0.45, 1, cur.shut); } } }
     go('glass', want.glass, 0.9);
     { const up = want.surfaced > cur.surfaced + 0.02; if (up && cur.surfaced < 0.05) T.breath = -2.6; cur.wet = Math.max(cur.wet * Math.exp(-dt / 5), up ? Math.min(1, (want.surfaced - cur.surfaced) * 1.6) * smooth(0, 0.15, cur.surfaced) : 0); if (cur.wet > 0.01 && !still()) moving = true; }
     go('hum', want.hum, want.hum < cur.hum ? EASE.hum : EASE.humUp);
@@ -1166,6 +1228,8 @@ export function createScene(canvas, options = {}) {
     if (T.snow > 1000) T.snow -= 1000;
   }
 
+  // up in the south, or late, going down, when she looks as large as she ever will
+  const moonAt = () => [lay.moon[0], mix(lay.moon[1], HORIZON + 0.135, cur.low)];
   // everything a painter of either kind needs to know this instant
   function facts() {
     const amp = 0.16 + 5.2 * Math.pow(cur.swell, 1.8);
@@ -1173,8 +1237,10 @@ export function createScene(canvas, options = {}) {
     const span = lay.aspect / 2 + 0.16, roll = Math.sin(T.ph[1] * 1) * 0.05 * cur.swell * cur.swell, lift = Math.sin(T.ph[0]) * 2.2 * cur.swell * cur.swell;
     // the lamps sag before they go: the mast light follows the current with a small shiver while it is changing
     const shiver = Math.abs(cur.hum - want.hum) > 0.03 && !still() ? 0.75 + 0.25 * Math.sin(T.snow * 41) * Math.sin(T.snow * 17.3) : 1;
-    const towed = mix(-span, span, cur.shipX) + 125 * FOCAL / SHIP_Z;
-    return { pal: paletteFor({ ...cur }), waves, ship: [mix(-span, span, cur.shipX), cur.shipSeen, roll, lift], boat: [cur.tow ? towed : mix(-span, span, cur.boatX), cur.boatSeen, Math.sin(T.ph[1]) * .8 + Math.sin(T.ph[2] * 1.3) * .4, cur.tow ? TOW_Z : 70], hum: cur.hum * shiver };
+    // in a narrow window ship, rope and boat are moved over together, or the boat would be behind the mast or out of the picture
+    const rope = 125 * FOCAL / SHIP_Z, over = cur.tow && lay.view !== 'outside' ? Math.max(0, rope + 0.04 - lay.mast) * (1 - smooth(0.5, 0.85, cur.shipX)) : 0;
+    const shipAt = mix(-span, span, cur.shipX) - over, towed = shipAt + rope;
+    return { pal: paletteFor({ ...cur }), waves, ship: [shipAt, cur.shipSeen, roll, lift], boat: [cur.tow ? towed : mix(-span, span, cur.boatX), cur.boatSeen, Math.sin(T.ph[1]) * .8 + Math.sin(T.ph[2] * 1.3) * .4, cur.tow ? TOW_Z : 70], hum: cur.hum * shiver };
   }
 
   // ---------------------------------------------------------------- WebGL
@@ -1201,11 +1267,13 @@ export function createScene(canvas, options = {}) {
       draw() {
         const f = facts(), one = (n, v) => gl.uniform1f(U(n), v), two = (n, v) => gl.uniform2f(U(n), v[0], v[1]);
         gl.viewport(0, 0, canvas.width, canvas.height);
-        two('uRes', [canvas.width, canvas.height]); one('uAsp', lay.aspect); two('uMoonP', lay.moon); one('uDawnX', lay.dawn); one('uBackX', lay.back); one('uHillX', lay.hills); one('uBandX', lay.orion - 0.62); one('uSkerryX', lay.skerry); one('uEntryX', lay.entry);
+        two('uRes', [canvas.width, canvas.height]); one('uAsp', lay.aspect); two('uMoonP', moonAt()); one('uDawnX', lay.dawn); one('uBackX', lay.back); one('uHillX', lay.hills); one('uBandX', lay.orion - 0.62); one('uSkerryX', lay.skerry); one('uEntryX', lay.entry);
         two('uHead', [lay.head, lay.headY]);
         const M = FOCAL / RAIL_Z, mastTop = HORIZON + (4.255 - EYE_DECK) * M; two('uLampP', [lay.mast, mastTop]); two('uVane', [lay.mast - 0.55 * M, HORIZON + (4.08 - EYE_DECK) * M]);
-        for (const [n, k] of [['uClear', 'clear'], ['uCloud', 'cloud'], ['uSnow', 'snow'], ['uStorm', 'storm'], ['uFog', 'fog'], ['uMoon', 'moon'], ['uIce', 'ice'], ['uRime', 'rime'], ['uDawn', 'dawn'], ['uSwell', 'swell'], ['uBack', 'surfaced']]) one(n, cur[k]);
-        one('uHum', f.hum); one('uLampOn', f.hum); one('uSag', 1); one('uTaut', cur.storm); one('uCups', T.cups); one('uSeas', T.sea); one('uSnowT', T.snow); one('uTw', T.tw);
+        for (const [n, k] of [['uClear', 'clear'], ['uCloud', 'cloud'], ['uSnow', 'snow'], ['uStorm', 'storm'], ['uFog', 'fog'], ['uIce', 'ice'], ['uRime', 'rime'], ['uDawn', 'dawn'], ['uSwell', 'swell'], ['uBack', 'surfaced']]) one(n, cur[k]);
+        one('uHum', f.hum); one('uLampOn', f.hum); one('uSag', 1); one('uTaut', cur.storm); one('uMoon', cur.moon * cur.over); one('uPhase', cur.phase); one('uMoonR', mix(0.0315, 0.058, cur.low)); one('uAurora', cur.aurora * (1 - 0.7 * cur.dawn)); one('uAurT', T.sea);
+        one('uBackZ', lay.backZ); one('uChurn', cur.churn); two('uWake', [cur.wake * (1 - 0.9 * smooth(0.2, 0.7, cur.surfaced)), cur.shut]);
+        gl.uniform3f(U('uRoll'), 0.42 * Math.sin(T.sea * 0.62) + 0.2 * Math.sin(T.ph[1]) , 0.010 * Math.sin(T.sea * 0.47 + 1) + 0.15 * cur.dive * (1 - cur.surfaced), 0.10 * Math.sin(T.sea * 0.31)); one('uCups', T.cups); one('uSeas', T.sea); one('uSnowT', T.snow); one('uTw', T.tw);
         one('uTooth', (canvas.height > 700 ? 0.6 : 1) / 512);
         gl.uniform4f(U('uShip'), ...f.ship); gl.uniform4f(U('uBoat'), ...f.boat); one('uTow', cur.tow * Math.min(cur.boatSeen, cur.shipSeen)); two('uLamp', [cur.lamp, cur.lampOn]); two('uSlick', [cur.slickX, cur.slick]); one('uGlass', cur.glass); one('uOut', lay.view === 'outside' ? 1 : 0); one('uLid', smooth(0, 1, lid)); if (lay.win) gl.uniform3f(U('uWin'), ...lay.win); if (lay.view === 'outside') { one('uGlass', 0); two('uLampP', [lay.mast, lay.lampY]); } { const a = clamp(T.breath / 8); gl.uniform3f(U('uBlow'), a, T.breath > 0 && T.breath < 8 ? smooth(0, 0.3, T.breath) * cur.surfaced : 0, cur.wet); }
         gl.uniform2fv(U('uDrift[0]'), [...T.c1, ...T.c2]); gl.uniform2fv(U('uRip[0]'), T.rip.flat());
@@ -1232,9 +1300,9 @@ export function createScene(canvas, options = {}) {
         g.globalAlpha = 1; g.fillStyle = grad(0, hz, [[0, css(zen)], [0.55, css(mid)], [1, css(hor)]]); g.fillRect(0, 0, w, hz + 1);
         g.globalAlpha = clamp((1 - cur.dawn * 2.4) * cur.clear * (0.35 + 0.65 * (1 - f.hum)) * (1 - 0.6 * cur.moon)); if (g.globalAlpha > 0.01) g.drawImage(stars, 0, 0, w, hz);
         const glow = (x, y, rad, c, a) => { const q = g.createRadialGradient(x, y, 0, x, y, rad); q.addColorStop(0, css(c, a)); q.addColorStop(0.35, css(c, a * 0.4)); q.addColorStop(1, css(c, 0)); g.globalAlpha = 1; g.fillStyle = q; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); };
-        const open = cur.clear + 0.5 * cur.cloud + 0.2 * cur.storm, [mx, my] = [X(lay.moon[0]), Y(lay.moon[1])];
+        const open = cur.clear + 0.5 * cur.cloud + 0.2 * cur.storm, [mx, my] = [X(moonAt()[0]), Y(moonAt()[1])], moonR = mix(0.0315, 0.058, cur.low) * h;
         glow(mx, my, h * 0.6, key, 0.5 * cur.moon * open * (1 - cur.dawn)); if (cur.dawn > 0.02) glow(X(lay.dawn), hz, h * 1.1, [1, 0.83, 0.6], 0.5 * cur.dawn * cur.clear);
-        if (cur.moon > 0.02) { g.globalAlpha = cur.moon * (cur.clear + 0.25 * cur.cloud) * (1 - 0.6 * cur.dawn); g.fillStyle = '#f4eedb'; g.beginPath(); g.arc(mx, my, 0.0315 * h, 0, TAU); g.fill(); }
+        if (cur.moon > 0.02) { g.globalAlpha = cur.moon * (cur.clear + 0.25 * cur.cloud) * (1 - 0.6 * cur.dawn); g.fillStyle = '#f4eedb'; g.beginPath(); g.arc(mx, my, moonR, 0, TAU); g.fill(); }
         // cloud in long dabs
         const cov = 0.10 * cur.clear + 0.75 * cur.cloud + 0.9 * cur.storm + 0.5 * cur.snow + 0.3 * cur.fog;
         for (let i = 0; i < 260; i++) { const [a, b, c, d] = r0[i]; g.globalAlpha = 0.32 * cov * (0.4 + 0.6 * d); g.fillStyle = css(mix3(cd, cl, c * c)); const y = Math.pow(b, 0.8) * hz * 0.93, L = (0.1 + 0.4 * c) * h * (0.4 + 0.6 * (1 - y / hz)); const cx = ((a + T.c1[0] * (1 + d)) % 1) * w * 1.2 - w * 0.1; for (let j = 0; j < 4; j++) dab(cx + (j * 0.37 % 1 - 0.5) * L, y + (j - 1.5) * L * 0.055, L * (0.55 + 0.2 * j % 0.5), L * 0.035, 0.07); }
@@ -1251,7 +1319,7 @@ export function createScene(canvas, options = {}) {
         }
         if (lay.view === 'outside') { const m = FOCAL / ROCK_Z * h, sx = X(lay.at), sy = Y(HORIZON - EYE * FOCAL / ROCK_Z); g.globalAlpha = 1; g.fillStyle = css(mix3(mix3(deep, [0, 0, 0], 0.55), amb, 0.05)); g.beginPath(); g.moveTo(sx - 14 * m, sy + 0.2 * m); for (const [a, b] of [[-9, 1.2], [-6, 3.6], [-4, 4.9], [6, 5], [9, 4.6], [13, 6.4], [17, 6.8], [22, 3.4], [27, 0.6], [30, -0.2]]) g.lineTo(sx + a * m, sy - b * m); g.fill(); }
         else { const m = FOCAL / 230 * h, sx = X(lay.skerry), sy = Y(HORIZON - EYE * FOCAL / 230); g.globalAlpha = clamp(1 - 0.6 * cur.snow - 0.8 * cur.fog); g.fillStyle = css(mix3(deep, amb, 0.12)); g.beginPath(); g.moveTo(sx - 27 * m, sy); for (const [a, b] of [[-19, 2.2], [-12, 3], [-7, 5], [-2, 5.4], [1, 8.6], [5, 9.4], [9, 7], [13, 3.4], [19, 2.4], [26, 0]]) g.lineTo(sx + a * m, sy - b * m); g.fill(); g.fillRect(sx + 6 * m, sy - 15 * m, Math.max(1, 0.3 * m), 9 * m); g.fillRect(sx + 5.2 * m, sy - 16 * m, 1.9 * m, 2 * m); }
-        if (cur.surfaced > 0.01) { const m = FOCAL / BACK_Z * h, by = Y(HORIZON - EYE * FOCAL / BACK_Z); g.save(); g.beginPath(); g.rect(0, 0, w, by); g.clip(); g.globalAlpha = 1; g.translate(X(lay.back), by + (1 - cur.surfaced) * 11 * m); g.fillStyle = css(mix3(deep, [0, 0, 0], 0.4)); g.strokeStyle = css(mix3(amb, key, 0.7)); g.lineWidth = Math.max(1, 0.005 * h); g.beginPath(); g.moveTo(-26 * m, 0); g.bezierCurveTo(-22 * m, -5.4 * m, -17 * m, -4.2 * m, -13 * m, -5.4 * m); g.bezierCurveTo(-4 * m, -11 * m, 11 * m, -9 * m, 25 * m, 0); g.fill(); g.stroke(); g.restore(); }
+        if (cur.surfaced > 0.01) { const m = FOCAL / lay.backZ * h, by = Y(HORIZON - EYE * FOCAL / lay.backZ); g.save(); g.beginPath(); g.rect(0, 0, w, by); g.clip(); g.globalAlpha = 1; g.translate(X(lay.back), by + (1 - cur.surfaced) * 11 * m); g.fillStyle = css(mix3(deep, [0, 0, 0], 0.4)); g.strokeStyle = css(mix3(amb, key, 0.7)); g.lineWidth = Math.max(1, 0.005 * h); g.beginPath(); g.moveTo(-26 * m, 0); g.bezierCurveTo(-22 * m, -5.4 * m, -17 * m, -4.2 * m, -13 * m, -5.4 * m); g.bezierCurveTo(-4 * m, -11 * m, 11 * m, -9 * m, 25 * m, 0); g.fill(); g.stroke(); g.restore(); }
         if (cur.boatSeen > 0.01) {
           const z = f.boat[3], m = FOCAL / z * h, bx = X(f.boat[0]), by = Y(HORIZON - EYE * FOCAL / z); g.save(); g.globalAlpha = cur.boatSeen; g.fillStyle = '#5c615a'; g.fillRect(bx - 2.65 * m, by - 2.8 * m, 1.9 * m, 2.2 * m); g.fillRect(bx - .6 * m, by - 4.3 * m, Math.max(1, .08 * m), 3.6 * m);
           g.fillStyle = '#26383a'; g.beginPath(); g.moveTo(bx - 3.9 * m, by); g.lineTo(bx - 4 * m, by - 1.1 * m); g.lineTo(bx, by - .95 * m); g.lineTo(bx + 4.9 * m, by - 1.6 * m); g.lineTo(bx + 4.2 * m, by); g.fill(); g.restore(); glow(bx - .55 * m, by - 4.4 * m, (cur.tow ? .018 : .03) * h, [1, .93, .76], .9 * cur.boatSeen);

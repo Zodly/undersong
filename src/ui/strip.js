@@ -112,7 +112,7 @@ export function drawWord(ctx, wordId, x, y, w, h, { ink = INK.deep, reveal = 1, 
 }
 
 /** Pencil under a shape, wrapped to two lines and shrunk before it is cut. */
-export function drawGloss(ctx, text, cx, y, maxW, size, lines = 2, halo = false) {
+export function drawGloss(ctx, text, cx, y, maxW, size, lines = 2, halo = false, least = 13) {
   if (!text) return;
   ctx.save(); ctx.fillStyle = PENCIL; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   let out = [text], s = size;
@@ -122,9 +122,13 @@ export function drawGloss(ctx, text, cx, y, maxW, size, lines = 2, halo = false)
     return o;
   };
   const fits = o => o.length <= lines && o.every(l => ctx.measureText(l).width <= maxW);
-  for (; s >= Math.min(size, 13); s -= 1) { out = wrap(); if (fits(out)) break; }
+  for (; s >= Math.min(size, least); s -= 1) { out = wrap(); if (fits(out)) break; }
+  if (!fits(out) && lines > 1) {                                          // one long word is broken rather than cut
+    ctx.font = `${least}px ${HAND}`; const o = ['']; for (const c of text) { const n = o.length - 1; if (ctx.measureText(o[n] + c + '-').width > maxW) { if (/\w$/.test(o[n]) && /\w/.test(c)) o[n] += '-'; o.push(c.trim()); } else o[n] += c; }
+    if (o.length <= lines) { out = o; s = least; }
+  }
   if (!fits(out)) {
-    s = Math.max(s, 13); out = wrap(); const cut = out.length > lines; out = out.slice(0, lines);
+    s = Math.max(s, least); out = wrap(); const cut = out.length > lines; out = out.slice(0, lines);
     out = out.map((l, i) => { let q = l, more = cut && i === lines - 1; while (q.length > 1 && ctx.measureText(q + (more ? '…' : '')).width > maxW) { q = q.slice(0, -1); more = true; } return more ? q.trimEnd() + '…' : q; });
   }
   if (halo) { ctx.strokeStyle = PAPER; ctx.lineWidth = 5; ctx.lineJoin = 'round'; out.forEach((l, i) => ctx.strokeText(l, cx, y + i * s * 1.02)); }   // the print gives way to the pencil
@@ -323,6 +327,7 @@ export function createStrip(canvas, opts = {}) {
   }
   const maxBack = () => Math.max(0, feed - (songs[0] ? songs[0].t0 - .4 : 0) - (penX - ml - 20) / pps);
   function move(e) {
+    if (drag && e.pointerId !== drag.id) return;
     if (!drag) { const h = hit(e); if ((h && h.s) !== (hover && hover.s) || (h && h.i) !== (hover && hover.i)) { hover = h; dirty = true; canvas.style.cursor = h ? 'pointer' : maxBack() ? 'grab' : ''; } return; }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.mode) {
@@ -340,17 +345,17 @@ export function createStrip(canvas, opts = {}) {
     document.body.append(c); drag.el = c; s.torn.add(i); dirty = true;
   }
   function up(e) {
-    if (!drag) return; const d = drag; drag = null; canvas.style.cursor = '';
+    if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null; canvas.style.cursor = '';
     if (d.mode === 'tear') {
       const r = d.el.getBoundingClientRect(); d.el.remove(); d.hit.s.torn.delete(d.hit.i); dirty = true;
-      if (e.type !== 'pointercancel' && Math.abs(e.clientY - d.y) > 16) take(d.hit.s, d.hit.i, r);
+      if (e.type === 'pointerup' && Math.abs(e.clientY - d.y) > 16) take(d.hit.s, d.hit.i, r);
     } else if (!d.mode && d.hit && e.type === 'pointerup') take(d.hit.s, d.hit.i);
   }
-  const down = e => { if (e.button) return; drag = { x: e.clientX, y: e.clientY, back, hit: hit(e), mode: null }; try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } };
+  const down = e => { if (drag || e.button) return; drag = { id: e.pointerId, x: e.clientX, y: e.clientY, back, hit: hit(e), mode: null }; try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } };
   const wheel = e => { const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? -e.deltaX : -e.deltaY, m = maxBack(); if (!m) return; const n = clamp(backTo + d / pps * .8, 0, m); if (n !== backTo) { backTo = n; dirty = true; e.preventDefault(); } };
   const leave = () => { if (!drag && hover) { hover = null; dirty = true; } };
   canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up); canvas.addEventListener('pointerleave', leave); canvas.addEventListener('wheel', wheel, { passive: false });
+  canvas.addEventListener('pointercancel', up); canvas.addEventListener('lostpointercapture', up); canvas.addEventListener('pointerleave', leave); canvas.addEventListener('wheel', wheel, { passive: false });
 
   // -- one frame
   function frame(dt = 0) {
@@ -492,7 +497,7 @@ export function createStrip(canvas, opts = {}) {
     lookBack(seconds) { backTo = clamp(seconds, 0, maxBack()); dirty = true; },
     focus() { if (roving) roving.b.focus({ preventScroll: true }); },
     get busy() { return !!live; }, get away() { return backTo > .05 || (!!drag && drag.mode); },
-    destroy() { keys.remove(); for (const [n, f] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up], ['pointerleave', leave], ['wheel', wheel]]) canvas.removeEventListener(n, f); },
+    destroy() { keys.remove(); for (const [n, f] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up], ['lostpointercapture', up], ['pointerleave', leave], ['wheel', wheel]]) canvas.removeEventListener(n, f); },
   };
 }
 

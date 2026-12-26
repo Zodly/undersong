@@ -1,6 +1,6 @@
 // The notebook. The page lying open on the desk holds the slips; the whole book lifts up for old songs, the log and the wires.
 import { describeShape, describeSentence, drawSentence, drawWord, paintSlip, fit, timeline, INK } from './strip.js';
-import { mirror } from '../core/lexicon.js';
+import { mirror, WORDS } from '../core/lexicon.js';
 
 export const h = (tag, props = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -15,24 +15,48 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const svg = s => { const t = document.createElement('template'); t.innerHTML = s; return t.content.firstChild; };
 const TURN = () => svg('<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18" stroke-dasharray="2.4 2.8"/><path d="M6 8.5V4h12v4.5M6 15.5V20h12v-4.5"/></svg>');
 const FIND = () => svg('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></svg>');
-const SORTS = [['heard', 'As they came'], ['pairs', 'Both sides together'], ['blank', 'Unwritten first'], ['az', 'By my meanings']];
+const SORTS = [['heard', 'Where they lie'], ['pairs', 'Both sides together'], ['blank', 'Unwritten first'], ['az', 'By my meanings']];
 const TABS = [['shapes', 'Shapes'], ['songs', 'Songs'], ['log', "Tove's log"], ['wires', 'Wires']];
+const MARGIN = 28;   // room at the edge of an old song for the pencil under its first shape
 const FROM = { deep: 'from below', you: 'from the station', tape: 'from the tape' };
+
+const PLACES = 24, HAND = "'Kalam', 'Segoe Print', cursive", ruler = document.createElement('canvas').getContext('2d');
+// Pencil on a slip: as large as it can be and still be read whole on two lines. False if there is too much of it.
+function fitPencil(t, W, H, most) {
+  const parts = t.value.split(/\s+|(?<=\/)/).filter(Boolean); let s = most;
+  for (; s >= 11.5; s -= .5) {
+    ruler.font = `${s}px ${HAND}`; const gap = ruler.measureText(' ').width, w = parts.map(p => ruler.measureText(p).width); let lines = 1, x = 0;
+    for (const p of w) { if (x && x + gap + p > W) { lines++; x = p; } else x += (x ? gap : 0) + p; }
+    if (w.every(p => p <= W) && lines * s * 1.12 <= H) break;
+  }
+  const whole = s >= 11.5; t.style.fontSize = Math.max(s, 12.5 * !whole) + 'px'; return whole;
+}
 
 export function createNotebook(root, cb = {}) {
   const overlay = cb.overlayRoot || document.body;
   let shapes = [], history = [], pages = [], wires = [], gloss = {}, sort = 'heard', reduced = false;
-  let tab = 'shapes', isOpen = false, only = null, night = null, pageNo = 0, returnTo = null, hidden = new Set(), turning = null, hearing = null;
+  let tab = 'shapes', isOpen = false, only = null, night = null, tonight = null, pageNo = 0, returnTo = null, hidden = new Set(), turning = null, hearing = null;
   const slips = { tray: new Map(), book: new Map() };
   const narrow = matchMedia('(max-width: 1180px)');   // the same width as in style.css: there the page grows and the window scrolls
-  let size = { w: 112, h: 62, tab: 27, cols: 4 };
+  let size = { w: 80, h: 44, tab: 24, cols: 8, foot: 30 }, bookSize = { w: 158, h: 92, tab: 32, cols: 6, foot: 44 };
+  // Where each slip lies: 24 places, two and two. A slip keeps its place from the moment it is laid down. The order is the order they came in.
+  let places = {}, canTurn = false;
+  const at = i => Object.keys(places).find(id => places[id] === i);
+  function lay(id) {
+    if (id in places) return; const taken = new Set(Object.values(places)), free = i => i < PLACES && !taken.has(i), other = mirror(id), beside = places[other] ^ 1;
+    const from = (f, step = 1) => { for (let i = 0; i < PLACES; i += step) if (free(i) && f(i)) return i; return -1; };
+    let i = -1;
+    if (!canTurn) i = from(() => true);           // before anybody has turned one over they are laid down one after another
+    else if (other in places) { if (free(beside)) i = beside; else i = from(k => at(k ^ 1) && mirror(at(k ^ 1)) in places); }   // beside its other side, or in a place nobody is keeping
+    if (i < 0) i = from(k => free(k + 1), 2); if (i < 0) i = from(() => true); if (i >= 0) places[id] = i;
+  }
 
   // ------------------------------------------------------------ the page on the desk
-  let page; const list = h('ul', { class: 'slips' }), empty = h('p', { class: 'nb-empty' }, 'Nothing in the notebook yet. When something is on the paper, tear a shape off and it will be kept here.');
-  const sorter = () => h('label', { class: 'nb-sort' }, h('span', {}, 'Sort'), h('select', { onchange: e => { sort = e.target.value; root.querySelectorAll('select').forEach(sync); book.querySelectorAll('.nb-sort select').forEach(sync); layout(); } }, SORTS.map(([v, t]) => h('option', { value: v }, t))));
+  let page; const bookList = h('ul', { class: 'slips slips-big' }), list = h('ul', { class: 'slips' }), empty = h('p', { class: 'nb-empty' }, 'Nothing in the notebook yet. When something is on the paper, tear a shape off and it will be kept here.');
+  const sorter = () => h('label', { class: 'nb-sort' }, h('span', {}, 'Sort'), h('select', { onchange: e => { sort = e.target.value; layout(); } }, SORTS.map(([v, t]) => h('option', { value: v }, t))));
   const sync = s => { s.value = sort; };
   const tray = h('section', { class: 'notebook', 'aria-label': 'Notebook' },
-    h('header', { class: 'nb-head' }, h('h2', { class: 'sr' }, 'Notebook'), sorter(),
+    h('header', { class: 'nb-head' }, h('h2', {}, 'Shapes'),
       h('div', { class: 'nb-tabs' }, TABS.slice(1).map(([k, t]) => h('button', { type: 'button', class: `nb-tab tab-${k}`, onclick: e => open(k, { from: e.currentTarget }) }, t)),
         h('button', { type: 'button', class: 'nb-tab tab-open', 'aria-label': 'Open the notebook', title: 'Open the notebook (N)', onclick: e => open('shapes', { from: e.currentTarget }) }, 'Notebook'))),
     page = h('div', { class: 'nb-page' }, empty, list));
@@ -40,16 +64,16 @@ export function createNotebook(root, cb = {}) {
 
   // ------------------------------------------------------------ the whole book
   const body = h('div', { class: 'book-body', role: 'tabpanel', tabIndex: -1 });
-  const tabs = TABS.map(([k, t]) => h('button', { type: 'button', role: 'tab', class: `book-tab tab-${k}`, id: `book-tab-${k}`, onclick: () => show(k) }, t));
+  const tabs = TABS.map(([k, t]) => h('button', { type: 'button', role: 'tab', class: `book-tab tab-${k}`, id: `book-tab-${k}`, onclick: () => { if (k === 'songs' && tab !== 'songs') night = null; show(k); } }, t));
   const book = h('div', { class: 'veil', hidden: true, onpointerdown: e => { if (e.target === book) close(); }, onkeydown: trap },
-    h('div', { class: 'book', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Notebook' },
+    h('div', { class: 'book', role: 'dialog', tabIndex: -1, 'aria-modal': 'true', 'aria-label': 'Notebook' },
       h('div', { class: 'book-tabs', role: 'tablist', onkeydown: e => {
         const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; const i = (TABS.findIndex(t => t[0] === tab) + d + TABS.length) % TABS.length; show(TABS[i][0]); tabs[i].focus();
       } }, tabs, h('button', { type: 'button', class: 'book-close', onclick: () => close() }, 'Close')), body));
   overlay.append(book);
   function trap(e) {
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
-    if (handed && (e.key === ' ' || e.key === 'Enter' || e.key.toLowerCase() === 'c') && !e.target.closest('button,input')) { // a page put in the hand is read to its end, then put down, with the key that goes on everywhere else
+    if (handed && (e.key === ' ' || e.key === 'Enter' || e.key.toLowerCase() === 'c') && !e.target.closest('button,input,textarea')) { // a page put in the hand is read to its end, then put down, with the key that goes on everywhere else
       e.preventDefault(); if (e.repeat) return; const more = body.scrollHeight - body.clientHeight - body.scrollTop; if (more > 12) body.scrollBy({ top: body.clientHeight - 60, behavior: reduced ? 'auto' : 'smooth' }); else close(); return;
     }
     if (e.key !== 'Tab') return;
@@ -64,39 +88,52 @@ export function createNotebook(root, cb = {}) {
     if (sort === 'pairs') { const out = [], seen = new Set(); for (const s of a) { if (seen.has(s.id)) continue; seen.add(s.id); out.push(s); const m = a.find(x => x.id === mirror(s.id)); if (m) { seen.add(m.id); out.push(m); } } return out; }
     if (sort === 'blank') return [...a.filter(s => !gloss[s.id]), ...a.filter(s => gloss[s.id])];
     if (sort === 'az') return [...a].sort((p, q) => (gloss[p.id] || '\uffff').localeCompare(gloss[q.id] || '\uffff'));
-    return a;
+    return a.sort((p, q) => places[p.id] - places[q.id]);
   }
   const songsWith = id => history.filter(e => e.sentence.words.includes(id)).length;
   function slip(id, big) {
     const c = h('canvas', { 'aria-hidden': 'true' });
     const use = h('button', { type: 'button', class: 'slip-use', onclick: () => cb.onUse && cb.onUse(id) }, c);
-    const input = h('input', { type: 'text', class: 'slip-gloss', maxLength: 48, placeholder: 'means…', autocomplete: 'off', spellcheck: false,
-      oninput: e => { gloss[id] = e.target.value; for (const m of Object.values(slips)) { const o = m.get(id); if (o && o.input !== e.target) o.input.value = e.target.value; } relabel(); cb.onGloss && cb.onGloss(id, e.target.value); },
+    const input = h('textarea', { class: 'slip-gloss', maxLength: 48, rows: 1, placeholder: 'means…', autocomplete: 'off', spellcheck: false,
+      oninput: e => { if (/[\r\n]/.test(e.target.value)) e.target.value = e.target.value.replace(/[\r\n]+/g, ' '); gloss[id] = e.target.value; for (const m of Object.values(slips)) { const o = m.get(id); if (o && o.input !== e.target) { o.input.value = e.target.value; o.write(); } } unfold(); relabel(); cb.onGloss && cb.onGloss(id, e.target.value); },
+      onfocus: () => unfold(), onblur: () => write(), onpointerenter: () => { if (input.matches('.is-cut,.is-fine')) unfold(); }, onpointerleave: () => { if (document.activeElement !== input) write(); },
       onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); use.focus(); } e.key !== 'Escape' && e.stopPropagation(); } });
     const turn = h('button', { type: 'button', class: 'slip-turn', title: 'Turn it over', onclick: () => turnOver(id) }, TURN());
     const find = big && h('button', { type: 'button', class: 'slip-find', onclick: () => { only = id; show('songs'); body.focus(); } }, FIND(), h('span', {}));
-    const el = h('li', { class: 'slip' }, use, turn, input, find);
-    const paint = () => { const [w, ht, tab] = big ? [166, 96, 34] : [size.w, size.h, tray.classList.contains('no-turning') ? 0 : size.tab]; paintSlip(fit(c, w, ht), id, w, ht, { tab }); }; paint();
-    return { el, use, input, turn, find, paint };
+    const el = h('li', { class: 'slip' }, use, turn, h('div', { class: 'slip-pencil' }, input), find), dims = () => (big ? bookSize : size);
+    const paint = () => { const d = dims(); paintSlip(fit(c, d.w, d.h), id, d.w, d.h, { tab: tabOf(id, d) }); write(); };
+    // In its place the pencil is made small enough to be read whole. In the hand, or under the pointer when it does not fit, it is opened out.
+    function write() { const d = dims(); input.classList.remove('is-open'); input.style.height = ''; const whole = fitPencil(input, d.w - 4, d.foot - 3, big ? 19 : d.w > 105 ? 18 : 16); input.classList.toggle('is-cut', !whole); input.classList.toggle('is-fine', parseFloat(input.style.fontSize) < 14); input.title = input.classList.contains('is-cut') ? input.value : ''; }
+    function unfold() { if (narrow.matches && !big) return; input.classList.add('is-open'); input.style.fontSize = ''; input.style.height = 'auto'; input.style.height = Math.max(dims().foot, input.scrollHeight + 2) + 'px'; }
+    return { el, use, input, turn, find, paint, write };
   }
-  // Every slip that has been kept lies on the open page at once. The page is ruled for so many; when it is full the slips are laid
-  // closer, a few times in the whole game and not at every new one.
-  function arrange(n) {
-    const W = list.clientWidth || page.clientWidth - 22, H = page.clientHeight - 18, gx = 7, foot = 26; if (W < 60) return;
-    let best = null;
-    if (narrow.matches) { const cols = Math.max(2, Math.floor((W + gx) / 122)), w = Math.min(150, Math.floor((W - gx * (cols - 1)) / cols)); best = { w, h: Math.round(w * .54), tab: 44, cols }; }
-    else {
-      const cap = [4, 8, 12, 18, 24].find(c => c >= n) || n;
-      for (let cols = 2; cols <= Math.min(12, cap); cols++) {
-        const rows = Math.ceil(cap / cols), ht = Math.min(104, Math.floor((H - 5 * (rows - 1)) / rows - foot)), w = Math.min(Math.floor((W - gx * (cols - 1)) / cols), Math.round(ht * 2.15), 190), h2 = Math.min(ht, Math.round(w * .62));
-        if (h2 > 20 && (!best || w * h2 > best.w * best.h * 1.03)) best = { w, h: h2, tab: Math.round(Math.max(24, Math.min(34, w * .25))), cols };
-      }
+  // Once both sides are in the notebook they lie beside each other, or each in its own place, and neither needs turning again.
+  const isKept = id => kept().some(s => s.id === id), both = id => { const s = shapes.find(x => x.id === id); return !!s && s.turned && isKept(mirror(id)); }, tabOf = (id, d) => (canTurn && !both(id) ? d.tab : 0);
+  // There is a place on the open page for every slip there can ever be, and they are all the same size.
+  function arrange() {
+    const W = list.clientWidth || page.clientWidth - 18, H = page.clientHeight - 10, gx = 7; if (W < 60) return; let next;
+    if (narrow.matches) { const cols = Math.max(2, Math.floor((W + gx) / 122 / 2) * 2), w = Math.min(150, Math.floor((W - gx * (cols - 1)) / cols)); next = { w, h: Math.round(w * .54), tab: 44, cols, foot: 44 }; }
+    else { const cols = 8, row = Math.floor((H - 6) / 3), w = Math.floor((W - gx * (cols - 1)) / cols), foot = Math.max(29, Math.min(44, Math.round(row * .37))); next = { w, h: Math.min(row - foot, Math.round(w * .66)), tab: Math.max(24, Math.min(34, Math.round(w * .26))), cols, foot }; }
+    size = given(list, size, next, slips.tray);
+  }
+  function arrangeBook() {
+    if (!isOpen || tab !== 'shapes') return; const cs = getComputedStyle(body), W = body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); if (W < 60) return;
+    const cols = W >= 900 ? 6 : W >= 600 ? 4 : 2, w = Math.min(166, Math.floor((W - 14 * (cols - 1)) / cols)); bookSize = given(bookList, bookSize, { w, h: Math.round(w * .58), tab: narrow.matches ? 44 : 32, cols, foot: 44 }, slips.book);
+  }
+  function given(ul, was, now, m) {
+    for (const [k, v] of [['--cols', now.cols], ['--slip', now.w + 'px'], ['--slip-h', now.h + 'px'], ['--slip-tab', now.tab + 'px'], ['--pencil-h', now.foot + 'px']]) ul.style.setProperty(k, v);
+    if (Object.keys(now).some(k => now[k] !== was[k])) { if (ul === list) size = now; else bookSize = now; for (const s of m.values()) s.paint(); put(ul); } return now;
+  }
+  if (window.ResizeObserver) { new ResizeObserver(() => arrange()).observe(page); new ResizeObserver(() => arrangeBook()).observe(body); }
+  /** Lays every slip in its place, and marks where the other side of a lone one would lie. */
+  function put(ul) {
+    const m = ul === list ? slips.tray : slips.book, cols = (ul === list ? size : bookSize).cols, fixed = ul === list || sort === 'heard', rows = PLACES / cols; ul.querySelectorAll('.slip-place').forEach(x => x.remove());
+    const spot = (el, i) => { el.style.gridColumn = fixed ? i % cols + 1 : ''; el.style.gridRow = fixed ? Math.floor(i / cols) + 1 : ''; el.classList.toggle('is-first', fixed && i % cols === 0); el.classList.toggle('is-last', fixed && i % cols === cols - 1); el.classList.toggle('is-low', fixed && Math.floor(i / cols) >= rows - 1); };
+    for (const [id, s] of m) {
+      const i = places[id]; if (i == null) continue; spot(s.el, i); const pair = fixed && both(id) && places[mirror(id)] === (i ^ 1); s.el.classList.toggle('is-hinged', pair && i % 2 === 0);
+      if (fixed && canTurn && !(mirror(id) in places) && !at(i ^ 1)) { const x = h('li', { class: 'slip-place', 'aria-hidden': 'true' }); spot(x, i ^ 1); ul.append(x); }
     }
-    if (!best) return; const same = ['w', 'h', 'tab', 'cols'].every(k => best[k] === size[k]); size = best;
-    list.style.setProperty('--cols', size.cols); list.style.setProperty('--slip', size.w + 'px'); list.style.setProperty('--slip-h', size.h + 'px'); list.style.setProperty('--slip-tab', size.tab + 'px');
-    if (!same) for (const s of slips.tray.values()) s.paint();
   }
-  if (window.ResizeObserver) new ResizeObserver(() => arrange(kept().length)).observe(page);
   function relabel() {
     for (const [where, m] of Object.entries(slips)) for (const [id, s] of m) {
       const d = describeShape(id), g = gloss[id];
@@ -106,23 +143,23 @@ export function createNotebook(root, cb = {}) {
     }
   }
   function layout() {
-    const order = ordered(); empty.hidden = order.length > 0; arrange(order.length);
+    for (const s of kept()) lay(s.id); const line = ordered().sort((p, q) => places[p.id] - places[q.id]); empty.hidden = line.length > 0; arrange(); arrangeBook();
     for (const [where, m] of Object.entries(slips)) {
-      const ul = where === 'tray' ? list : bookList; if (where === 'book' && !(isOpen && tab === 'shapes')) continue;
+      const ul = where === 'tray' ? list : bookList, order = where === 'tray' ? line : ordered(); if (where === 'book' && !(isOpen && tab === 'shapes')) continue;
       for (const [id, s] of m) if (!order.some(o => o.id === id)) { s.el.remove(); m.delete(id); }
       const focus = document.activeElement;
       order.forEach((o, i) => {
         if (!m.has(o.id)) m.set(o.id, slip(o.id, where === 'book'));
         const s = m.get(o.id); if (ul.children[i] !== s.el) ul.insertBefore(s.el, ul.children[i] || null);
-        if (document.activeElement !== s.input) s.input.value = gloss[o.id] || '';
+        if (document.activeElement !== s.input && s.input.value !== (gloss[o.id] || '')) { s.input.value = gloss[o.id] || ''; s.write(); }
+        const t = tabOf(o.id, { tab: 1 }); if (s.tab !== t) { s.tab = t; s.turn.hidden = !t; s.paint(); }
         s.el.classList.toggle('is-away', hidden.has(o.id));
       });
-      if (focus && ul.contains(focus) && document.activeElement !== focus) focus.focus({ preventScroll: true });
+      put(ul); if (focus && ul.contains(focus) && document.activeElement !== focus) focus.focus({ preventScroll: true });
     }
     relabel();
   }
-  const bookList = h('ul', { class: 'slips slips-big' });
-
+  
   // ------------------------------------------------------------ the pages of the book
   function show(k) {
     tab = k; TABS.forEach(([t], i) => { tabs[i].setAttribute('aria-selected', String(t === k)); tabs[i].tabIndex = t === k ? 0 : -1; });
@@ -134,28 +171,29 @@ export function createNotebook(root, cb = {}) {
     body.append(h('div', { class: 'page-top' }, h('h2', {}, 'Shapes'), h('p', {}, 'Write what you think each one means. It is only ever your word for it.'), s), bookList);
     if (!kept().length) body.append(h('p', { class: 'nb-empty' }, 'No slips yet.')); layout();
   }
+  let addSong = null;
   function pageSongs() {
-    const nights = [...new Set(history.map(e => e.night).filter(n => n != null))];
+    const nights = [...new Set([...history.map(e => e.night), tonight].filter(n => n))].sort((a, b) => a - b); addSong = null;
     if (night === null || !nights.includes(night)) night = nights[nights.length - 1] ?? null;
     const top = h('div', { class: 'page-top' }, h('h2', {}, 'Songs'));
     if (only) {
       const c = h('canvas', { 'aria-hidden': 'true' }); paintSlip(fit(c, 92, 54), only, 92, 54);
-      top.append(h('p', { class: 'filter' }, 'Every song with', c, h('span', { class: 'sr' }, describeShape(only)), gloss[only] ? h('em', { class: 'hand' }, gloss[only]) : ''), h('button', { type: 'button', class: 'btn-paper', onclick: () => { only = null; show('songs'); } }, 'Show all songs'));
+      top.append(h('p', { class: 'filter' }, 'Every song with', c, h('span', { class: 'sr' }, describeShape(only)), gloss[only] ? h('em', { class: 'hand' }, gloss[only]) : ''), h('button', { type: 'button', class: 'btn-paper', onclick: () => { only = null; night = null; show('songs'); body.focus({ preventScroll: true }); } }, 'Show all songs'));
     } else if (nights.length > 1) top.append(h('div', { class: 'nights', role: 'group', 'aria-label': 'Night' }, nights.map(n => h('button', { type: 'button', class: 'btn-paper', 'aria-pressed': String(n === night), onclick: () => { night = n; show('songs'); body.querySelector('[aria-pressed=true]').focus(); } }, `Night ${n}`))));
     body.append(top);
-    const rows = history.filter(e => (only ? e.sentence.words.includes(only) : night === null || e.night === night));
-    if (!rows.length) { body.append(h('p', { class: 'nb-empty' }, 'Nothing has been sung yet.')); return; }
+    const here = e => (only ? e.sentence.words.includes(only) : night === null || e.night === night), none = h('p', { class: 'nb-empty' }, history.length ? 'Nothing on the paper yet tonight.' : 'Nothing has been sung yet.');
     const ol = h('ol', { class: 'songs' }), eye = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { eye.unobserve(x.target); x.target._paint(); } }), { root: body, rootMargin: '300px' }) : null;
-    let shownNight = null;
-    for (const e of rows) {
+    let shownNight = null; body.append(none, ol);
+    const add = e => {
+      if (!here(e)) return; none.hidden = true;
       if (only && e.night !== shownNight && e.night != null) { shownNight = e.night; ol.append(h('li', { class: 'songs-night' }, `Night ${e.night}`)); }
       const c = h('canvas', { role: 'img', 'aria-label': describeSentence(e.sentence, gloss) }), box = h('div', { class: 'song-paper' }, c);
       ol.append(h('li', { class: `song from-${e.from}` }, h('div', { class: 'song-meta' }, h('span', { class: 'song-clock' }, e.clock || ''), h('span', {}, FROM[e.from] || '')), box,
         h('button', { type: 'button', class: 'btn-paper song-play', 'data-song': e.id, 'aria-label': `Play again, ${e.clock || ''} ${FROM[e.from] || ''}`, onclick: () => cb.onReplay && cb.onReplay(e) }, hearing === e.id ? 'Stop' : 'Play')));
-      box._paint = () => { const w = Math.max(200, box.clientWidth - 2), ht = 152, g = fit(c, w, ht), px = Math.min(92, (w - 20) / timeline(e.sentence).total); drawSentence(g, e.sentence, 10, 4, w - 20, ht - 8, { ink: INK[e.from], glosses: gloss, pps: px, foot: 25 }); if (only) underline(g, e.sentence, px); pieces(box, e.sentence, px, (ht - 8 - 25) / 3); };
+      box._paint = () => { const w = Math.max(200, box.clientWidth - 2), ht = 152, g = fit(c, w, ht), px = Math.min(92, (w - MARGIN * 2) / timeline(e.sentence).total); drawSentence(g, e.sentence, MARGIN, 4, w - MARGIN * 2, ht - 8, { ink: INK[e.from], glosses: gloss, pps: px, foot: 25 }); if (only) underline(g, e.sentence, px); pieces(box, e.sentence, px, (ht - 8 - 25) / 3); };
       if (eye) eye.observe(box); else requestAnimationFrame(box._paint);
-    }
-    body.append(ol); if (!only) body.scrollTop = body.scrollHeight;
+    };
+    history.forEach(add); addSong = nights.includes(tonight) || !history.length ? add : null; if (!only) body.scrollTop = body.scrollHeight;
   }
   // An old song can still have a shape cut out of it, if it was let go by at the time.
   function pieces(box, s, px, bh) {
@@ -163,13 +201,13 @@ export function createNotebook(root, cb = {}) {
     timeline(s).parts.forEach(p => {
       if (p.id === '~' || have.has(p.id)) return;
       const b = h('button', { type: 'button', class: 'song-piece', title: 'Tear it off', 'aria-label': `Tear off: ${describeShape(p.id)}`, onclick: () => { if (cb.sfx) cb.sfx('tear'); if (cb.onTear) cb.onTear(p.id); body.querySelectorAll('.song-paper').forEach(x => x._paint && x.querySelector('.song-piece') && x._paint()); body.focus({ preventScroll: true }); if (cb.announce) cb.announce('In the notebook.'); } });
-      b.style.cssText = `left:${10 + p.start * px - 5}px;top:${4 + bh * { high: 0, mid: 1, low: 2 }[s.register]}px;width:${p.dur * px + 10}px;height:${bh}px`; box.append(b);
+      b.style.cssText = `left:${MARGIN + p.start * px - 5}px;top:${4 + bh * { high: 0, mid: 1, low: 2 }[s.register]}px;width:${p.dur * px + 10}px;height:${bh}px`; box.append(b);
     });
   }
   function underline(g, s, px) { // a pencil ring round the shape being looked for
     const bh = (144 - 25) / 3, y = 4 + bh * { high: 0, mid: 1, low: 2 }[s.register];
     g.strokeStyle = 'rgba(70,69,74,.75)'; g.lineWidth = 1.6;
-    for (const p of timeline(s).parts) if (p.id === only) { g.beginPath(); g.ellipse(10 + (p.start + p.dur / 2) * px, y + bh / 2, p.dur * px / 2 + 7, bh / 2 + 5, -.03, .2, 6.6); g.stroke(); }
+    for (const p of timeline(s).parts) if (p.id === only) { g.beginPath(); g.ellipse(MARGIN + (p.start + p.dur / 2) * px, y + bh / 2, p.dur * px / 2 + 7, bh / 2 + 5, -.03, .2, 6.6); g.stroke(); }
   }
   // A log page is { title, date?, lines:[...], shapes?:[{ words, note }] } (or a string, or { text, notes:[{ shape|sentence, text }] }). Shapes are drawn, never named.
   function pageLog() {
@@ -198,7 +236,7 @@ export function createNotebook(root, cb = {}) {
   let handed = false;
   function open(k = 'shapes', { shape = null, from = null, inHand = false } = {}) {
     handed = inHand;
-    returnTo = from || document.activeElement; if (k === 'songs') only = shape; if (k === 'log' && !isOpen) pageNo = Math.max(0, pages.length - 1);
+    returnTo = from || document.activeElement; if (k === 'songs') { only = shape; night = null; } if (k === 'log' && !isOpen) pageNo = Math.max(0, pages.length - 1);
     isOpen = true; book.hidden = false; show(k); (inHand ? body : tabs[TABS.findIndex(t => t[0] === k)]).focus({ preventScroll: true }); if (cb.onOpen) cb.onOpen(k);
   }
   function close() {
@@ -214,7 +252,7 @@ export function createNotebook(root, cb = {}) {
     const to = t.use.getBoundingClientRect(), seen = tray.getBoundingClientRect();
     if (rect && !reduced && seen.top < innerHeight && seen.bottom > 0) {
       hidden.add(id); layout();
-      const w = size.w, ht = size.h, c = h('canvas', { class: 'slip-flying' }); paintSlip(fit(c, w, ht), id, w, ht, { ink, tab: tray.classList.contains('no-turning') ? 0 : size.tab });
+      const w = size.w, ht = size.h, c = h('canvas', { class: 'slip-flying' }); paintSlip(fit(c, w, ht), id, w, ht, { ink, tab: tabOf(id, size) });
       Object.assign(c.style, { left: '0', top: '0' }); document.body.append(c);
       const at = (x, y, sx, r) => `translate(${x}px,${y}px) scale(${sx}) rotate(${r}deg)`, s0 = rect.width / w, mx = (rect.left + to.left) / 2, my = Math.min(rect.top, to.top) - 26;
       await c.animate([
@@ -266,18 +304,28 @@ export function createNotebook(root, cb = {}) {
     el: tray, open, close, receive, turnOver,
     get isOpen() { return isOpen; },
     get glosses() { return { ...gloss }; },
-    setShapes(a) { shapes = a || []; for (const s of shapes) { const f = document.activeElement, typing = [...Object.values(slips)].some(m => m.get(s.id) && m.get(s.id).input === f); if (!typing) gloss[s.id] = s.gloss || ''; } layout(); },
-    setHistory(a) { const n = history.length; history = a || []; if (isOpen && tab === 'songs' && history.length !== n) show('songs'); else relabel(); },
+    setShapes(a) { shapes = a || []; for (const s of shapes) { const f = document.activeElement, typing = [...Object.values(slips)].some(m => m.get(s.id) && m.get(s.id).input === f); if (!typing) gloss[s.id] = s.gloss || ''; } for (const id of Object.keys(places)) if (!isKept(id)) delete places[id]; layout(); },
+    /** New songs are written in at the foot of an open page. Nothing on it moves, unless its foot was being read. */
+    setHistory(a) {
+      const old = history; history = a || []; relabel(); if (!isOpen || tab !== 'songs' || history.length === old.length) return;
+      const more = history.slice(old.length); if (!addSong || (old.length && history[old.length - 1]?.id !== old[old.length - 1].id)) { const y = body.scrollTop, had = body.contains(document.activeElement) && document.activeElement.dataset.song; show('songs'); if (old.length) body.scrollTop = y; (had && body.querySelector(`[data-song="${had}"]`) || body).focus({ preventScroll: true }); return; }
+      const foot = body.scrollHeight - body.clientHeight - body.scrollTop < 30; more.forEach(addSong); if (foot) body.scrollTop = body.scrollHeight;
+    },
+    /** The night it is, which is where the songs are opened. */
+    setNight(n) { if (n === tonight) return; tonight = n; if (isOpen && tab === 'songs' && !only) { const y = body.scrollTop, on = night; show('songs'); if (on === night) body.scrollTop = y; body.focus({ preventScroll: true }); } },
     setLogPages(a) { const n = pages.length; pages = a || []; tray.querySelector('.tab-log').classList.toggle('has-news', pages.length > n && n > 0); if (isOpen && tab === 'log' && pages.length !== n) show('log'); },
     setWires(a) { wires = a || []; if (isOpen && tab === 'wires') show('wires'); },
     addWire(w) { wires.push(w); if (isOpen && tab === 'wires') show('wires'); },
     /** A meaning written somewhere else than on the slip. */
-    write(id, text) { gloss[id] = text; for (const m of Object.values(slips)) { const o = m.get(id); if (o) o.input.value = text; } relabel(); if (cb.onGloss) cb.onGloss(id, text); },
+    write(id, text) { gloss[id] = text; for (const m of Object.values(slips)) { const o = m.get(id); if (o) { o.input.value = text; o.write(); } } relabel(); if (cb.onGloss) cb.onGloss(id, text); },
     focusShape(id) { const t = target(id); if (t) { t.el.scrollIntoView({ block: 'nearest' }); t.input.focus({ preventScroll: true }); settle(id); } },
     /** Until there is thin paper, nothing can be seen through it, and there is no button for it. */
-    setCanTurn(v) { if (tray.classList.contains('no-turning') === !v) return; for (const el of [tray, book]) el.classList.toggle('no-turning', !v); for (const m of Object.values(slips)) for (const s of m.values()) s.paint(); },
-    /** The kept shapes in the order they lie in. */
-    get kept() { return ordered().map(s => ({ id: s.id, gloss: gloss[s.id] || '' })); },
+    setCanTurn(v) { v = !!v; if (canTurn === v && tray.classList.contains('no-turning') === !v) return; canTurn = v; for (const el of [tray, book]) el.classList.toggle('no-turning', !v); layout(); },
+    /** Where every slip lies, to be kept with the game. */
+    get places() { return { ...places }; },
+    setPlaces(p) { places = {}; shapes = []; const seen = new Set(); for (const [id, i] of Object.entries(p && typeof p === 'object' ? p : {})) if (Object.hasOwn(WORDS, id) && Number.isInteger(i) && i >= 0 && i < PLACES && !seen.has(i)) { seen.add(i); places[id] = i; } },
+    /** The kept shapes in the order they came, so that a new one is always the last. */
+    get kept() { const o = Object.keys(places); return kept().sort((a, b) => o.indexOf(a.id) - o.indexOf(b.id)).map(s => ({ id: s.id, gloss: gloss[s.id] || '' })); },
     /** The song being played over again has a button to stop it. */
     setHearing(id) { hearing = id == null ? null : id; for (const b of book.querySelectorAll('.song-play')) b.textContent = hearing !== null && b.dataset.song === String(hearing) ? 'Stop' : 'Play'; },
     setReducedMotion(v) { reduced = !!v; },

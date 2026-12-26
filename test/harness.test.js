@@ -24,7 +24,7 @@ test('a whole game through the harness, with everything looked at, leaks nothing
   assert.ok(g.state.ending && n > 200, `${n}`);
 });
 test('no line of the script or of any hint contains an id or a gloss', () => {
-  const all = [...BEATS.flatMap(b => [...b.hints, JSON.stringify(b.steps, (k, v) => (['song', 'words', 'ask', 'vocab'].includes(k) ? undefined : v))]), ...Object.values(ENDINGS).map(e => [...e.epilogue, ...e.steps.map(s => s.text || '')].join('\n'))];
+  const all = [...BEATS.flatMap(b => [...b.hints, JSON.stringify(b.steps, (k, v) => (['song', 'words', 'ask', 'then', 'vocab'].includes(k) ? undefined : v))]), ...Object.values(ENDINGS).map(e => [...e.epilogue, ...e.steps.map(s => s.text || '')].join('\n'))];
   for (const t of all) { assert.doesNotMatch(t, IDS); for (const g of GLOSSES) assert.ok(!t.includes(g), g); assert.doesNotMatch(t, /[\u2013\u2014]/); }
 });
 test('turning a shape over shows a new numbered shape, drawn the other way up', () => {

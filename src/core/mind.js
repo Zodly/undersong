@@ -1,14 +1,14 @@
 // The singer. It knows what is in the water and what is on the station's legs, it remembers what it has been told,
 // and it does not say things that are not so. Everything here is pure: world and mind are plain JSON, chance is passed in.
 import { WORDS, mirror } from './lexicon.js';
-import { parse, says, denies, line, key, MAX_WORDS } from './grammar.js';
+import { parse, says, denies, outsider, line, key, MAX_WORDS } from './grammar.js';
 
 export const newWorld = () => ({
   night: 1, hum: .6, lampOn: false, winch: null, storm: false, moon: 0, dawn: 0, ship: null,
   present: false, depth: 1, x: .5, holding: false, hungry: false, shoal: false, seal: false, kinNear: false,
   past: {}, soon: {}, // what has been, what is coming: ship, boat, storm, food, seal, kin, bell, lamp, hold, silent, moon
 });
-export const newMind = () => ({ vocab: [], recent: [], asked: null, pending: null, promised: [], told: {}, strays: [], warmth: 0, turns: 0 });
+export const newMind = () => ({ vocab: [], recent: [], asked: null, pending: null, promised: [], told: {}, strays: [], warmth: 0, turns: 0, sent: {} });
 
 // ---------------------------------------------------------------- what is so
 const B = v => v === undefined ? null : v;
@@ -24,7 +24,7 @@ const FIXED = {
   storm: { BIG: true, SMALL: false, COLD: true, WARM: false, BELOW: false, KIN: false, SOFT: false, FOOD: false },
   lamp: { SOUND: false, LIGHT: true, SMALL: true, BIG: false, KIN: false, FOOD: false },
   moon: { SOUND: false, LIGHT: true, BIG: true, SMALL: false, BELOW: false, DARK: false, FOOD: false },
-  light: { LIGHT: true, DARK: false },
+  light: { LIGHT: true, DARK: false, SOUND: false },
   dark: { DARK: true, LIGHT: false, BELOW: true, COLD: true },
   cold: { COLD: true, WARM: false }, warm: { WARM: true, COLD: false },
   food: { FOOD: true, HUNGER: false, SOFT: true, HARD: false, SMALL: true, WARM: true }, hunger: { FOOD: false, HUNGER: true, COLD: true },
@@ -84,7 +84,7 @@ function notyet(ref, p, w) {
   if (ref === 'deep') return { SOUND: true, COME: true, GO: true, ABOVE: true, BELOW: true, BIG: true, KIN: true, SOFT: true, HARD: false, SMALL: false, STRANGER: false, HUNGER: true, FOOD: true }[p] ?? null;
   if (ref === 'station') return { SOUND: w.night >= 7 ? null : true, SILENT: null, ABOVE: true, HARD: !w.soft, SOFT: !!w.soft, SMALL: true, BIG: null, WARM: w.night >= 7 ? null : true, COLD: null, KIN: true, STRANGER: null, COME: false }[p] ?? null;
   if (ref === 'calf') return { SILENT: true, SOUND: false, BELOW: true, SMALL: true, KIN: true, BIG: false, COME: false, GO: false }[p] ?? null;
-  if (due && ['COME', 'ABOVE', 'SOUND'].includes(p)) return true;
+  if (due && (['COME', 'ABOVE'].includes(p) || (p === 'SOUND' && !['light', 'moon', 'cold'].includes(ref)))) return true;
   if (['ship', 'storm', 'cold'].includes(ref) && p === 'COME') return false; // it hears them a long way off, and there is nothing to hear
   return FIXED[ref]?.[p] ?? null;
 }
@@ -150,7 +150,7 @@ const TICK = { before: '_', now: '', notyet: '^' };
 function facts(ref, tense, w, skip = []) {
   const out = [];
   for (const p of SALIENT[ref] || []) {
-    if (skip.includes(p) || truth(ref, p, tense, w) !== true) continue;
+    if (skip.includes(p) || truth(ref, p, tense, w) !== true || (ref === 'deep' && p === 'ABOVE' && tense === 'now' && w.depth > .12)) continue; // it does not call it up until it is up
     for (const n of NAMES[ref]) if (!n.split(' ').includes(p)) out.push(`${TICK[tense]}${n} ${p}`);
   }
   return out;
@@ -179,6 +179,8 @@ function speak(m, groups, rand, w) {
     const able = g.filter(Boolean).map(c => (c.say ? c : R(c))).filter(c => (c.say.length || c.effect?.still) && c.say.every(t => words(t).length <= MAX_WORDS && words(t).every(x => has.has(x) && (x !== 'KIN' || c.effect?.call || knowsKin(w))))
       && c.say.every(t => { if (t.endsWith('~') || t[0] === '^') return true; const q = mindParse(t); return q.bare || holds(q, after(w, c.effect)) !== false; }));
     if (!able.length) continue;
+    // told that it has the wrong name for you, it leaves the name alone if there is another way to say it
+    if (m.told.stranger && w.hum > 0) { const plain = able.filter(c => !c.say.some(t => /^\^?(YOU )?SMALL KIN\b(?! (BELOW|SILENT))/.test(t))); if (plain.length) able.splice(0, able.length, ...plain); }
     const age = c => { const i = m.recent.lastIndexOf(c.say.join('/') || '-'); return i < 0 ? 99 : m.recent.length - i; };
     const old = Math.max(...able.map(age));
     const fresh = able.filter(c => age(c) === old), pick = fresh[Math.floor(rand() * fresh.length)];
@@ -258,6 +260,34 @@ function toward(sem, w, m) {
   return null;
 }
 
+// How much of the truth about themselves the player has got into one sentence. The last nights only.
+// Flesh is said outright ("I, soft"; "I, not hard") or on the way to something else ("I, small soft stranger").
+export const flesh = sem => says(sem, { who: 'station', p: 'SOFT' }) || says(sem, { who: 'station', p: 'HARD', neg: true })
+  || sem.clauses.some(c => c.subj.some(x => x.ref === 'station') && c.preds.some(q => !q.neg && q.is?.mods.includes('SOFT')));
+function truths(sem, w) {
+  const st = 'station', out = [], calf = sem.clauses.some(c => c.subj.some(x => x.ref === 'calf') || c.preds.some(q => q.obj?.ref === 'calf'));
+  if (denies(sem) || (!w.ship && outsider(sem))) out.push('stranger');
+  if (flesh(sem) || (out.length && sem.words.includes('SOFT') && !sem.words.includes('HARD'))) out.push('soft');
+  if (calf) out.push('calf');
+  if (says(sem, { who: st, p: 'SILENT' }) || says(sem, { who: st, p: 'SOUND', neg: true })) out.push('silent');
+  if (says(sem, { who: st, p: 'GO' })) out.push('go');
+  if (says(sem, { who: 'deep', p: ['KIN', 'HOLD'] }) || says(sem, { who: st, p: 'HOLD' })) out.push('near');
+  return out;
+}
+// The more there is in it, the more it gets back. What it has always known, it keeps for the end.
+const FULL = [
+  [['stranger', 'soft', '*'], [R(['SMALL SOFT KIN'], { look: true, soft: true }), R(['_YOU SOUND SOUND', '_ME COME', 'YOU KIN'], { still: 'under' }), R(['KIN HOLD KIN'], { still: 'leg' })]],
+  [['stranger', 'soft'], [R(['SOFT ~', 'ME SOFT YOU SOFT', 'YOU KIN'], { look: true, soft: true }), R(['SMALL SOFT KIN'], { still: 'leg', soft: true }), R(['_YOU SOUND SOUND', '_ME COME', 'YOU KIN'], { still: 'under' })]],
+  [['stranger', 'calf'], [R(['SMALL KIN BELOW', 'YOU ABOVE', 'YOU KIN'], { still: 'two', depth: .84, atCalf: true }), R(['_ME HOLD SMALL KIN', 'ME HOLD YOU'], { still: 'hush' }), R(['YOU ABOVE', 'YOU KIN'], { still: 'under' })]],
+  [['stranger', 'silent'], [R(['YOU KIN', 'ME HOLD YOU'], { still: 'under' }), R(['^SILENT ~', 'YOU KIN'], { still: 'leg' }), R(['ME HOLD YOU', 'ME HOLD YOU'], { still: 'lift' })]],
+  [['stranger', 'go'], [R(['^YOU GO ~', 'YOU KIN'], { still: 'round' }), R(['^KIN HOLD YOU ~', 'YOU KIN'], { still: 'lift' }), R(['^YOU GO KIN'], { still: 'hush' })]],
+  [['stranger', 'near'], [R(['ME KIN', 'YOU KIN'], { still: 'leg' }), R(['KIN HOLD KIN'], { still: 'hush' }), R(['YOU KIN', 'ME HOLD YOU'], { still: 'under' })]],
+  [['soft', 'silent'], [R(['YOU SOFT', '^SILENT ~', 'ME HOLD YOU'], { soft: true, still: 'lift' }), R(['SOFT', 'WARM', 'ME HOLD YOU'], { soft: true, still: 'under' })]],
+  [['soft', 'go'], [R(['YOU SOFT', '^YOU GO ~'], { soft: true, still: 'round' }), R(['SMALL SOFT', '^KIN HOLD YOU ~'], { soft: true, still: 'lift' })]],
+  [['soft', 'calf'], [R(['YOU SOFT', '_SMALL KIN SOFT'], { soft: true, still: 'two', depth: .84, atCalf: true }), R(['SOFT', 'ME HOLD YOU'], { soft: true, still: 'under' })]],
+  [['soft', 'near'], [R(['YOU SOFT', 'ME SOFT', 'ME HOLD YOU'], { soft: true, still: 'leg' }), R(['ME HOLD YOU', 'WARM'], { soft: true, still: 'under' })]],
+];
+
 // Things that matter to it, whatever else is going on.
 function heart(sem, w, m) {
   const st = ['station'], late = w.night >= 6;
@@ -270,6 +300,14 @@ function heart(sem, w, m) {
   const nth = (k, list, round = 2) => [[list[k <= list.length ? k - 1 : list.length - round + (k - list.length - 1) % round]]];
   const small = sem.clauses.some(c => c.subj.some(x => x.ref === 'calf'));
 
+  if (late) {
+    const t = truths(sem, w), full = t.length > 1 && FULL.find(([need]) => need.every(k => (k === '*' ? t.length > 2 : t.includes(k))));
+    if (full) { for (const k of t) if (['stranger', 'soft', 'calf', 'silent', 'go'].includes(k)) told(k); return nth(told(full[0].join('+')), full[1]).concat([[R('YOU KIN')]]); }
+    // "I, stranger, no kin": the same thing twice is meant twice
+    if (t[0] === 'stranger' && ['STRANGER', 'KIN', 'NO'].every(x => sem.words.includes(x))) { told('stranger'); return nth(told('plainly'), [R(['_YOU SOUND SOUND', '_ME COME', 'YOU KIN'], { still: 'under' }), R(['YOU KIN', 'YOU KIN'], { still: 'leg' }), R(['ME HOLD YOU', 'YOU KIN'], { still: 'hush' })]); }
+    if (t[0] === 'stranger' && !denies(sem)) return nth(told('stranger'), [R(['STRANGER ~', 'YOU SOUND', 'YOU KIN'], { still: 'hush' }), R(['YOU KIN', 'ME HOLD YOU'], { still: 'leg' }), R(['YOU SOUND', 'YOU KIN'], { still: 'under' })]);
+  }
+  if (denies(sem) && !knowsKin(w)) return [[R(['STRANGER ~', 'YOU SOUND']), R(['STRANGER GO', 'YOU SOUND']), R(['STRANGER ~', 'STRANGER GO', 'YOU ABOVE'])]]; // it has no other word it could give you yet
   if (denies(sem)) {
     const k = told('stranger');
     if (late && small) { told('calf'); return nth(k, [yes('SMALL KIN BELOW', 'YOU ABOVE'), R(['YOU ABOVE', 'YOU KIN'], { still: 'leg' }), R([], { still: 'under' }), R(['ME HOLD YOU'], { still: 'lift' })]); }
@@ -278,18 +316,20 @@ function heart(sem, w, m) {
       R(['YOU KIN', 'ME HOLD YOU'], { still: 'leg' }),
       R('ME ~', { still: 'lift' }),
       R([], { still: 'under' }),
-      R(['YOU WARM', 'YOU SOUND']),
       R(['_YOU SOUND SOUND', '_ME COME'], { still: 'hush' }),
+      R(['YOU WARM', 'YOU KIN']),
       R([], { still: 'blank' }),
       R('ME HOLD YOU')]).concat([[R('YOU KIN')]]);
-    return [[R(['YOU KIN', 'YOU SMALL KIN']), R(['SMALL KIN SOUND', 'YOU KIN']), R(['STRANGER ~', 'YOU KIN'])], [R('YOU SOUND'), R(['YOU ~', 'YOU SOUND'])]];
+    m.hush = true; // it does not change the subject after that, on any night
+    return [[R(['STRANGER ~', 'YOU KIN'], { still: 'lift' }), R(['YOU SOUND', 'YOU KIN']), R(['ME ~', 'YOU KIN'], { still: 'hush' }), R(['ME KIN', 'YOU KIN'])], [R('YOU SOUND'), R(['YOU ~', 'YOU SOUND'])]];
   }
-  const flesh = s({ who: st, p: 'SOFT' }) || s({ who: st, p: 'HARD', neg: true });
-  if (late && flesh) return nth(told('soft'), [
+  if (late && w.soft && flesh(sem)) return nth(told('soft') && told('softer'), [...(m.told['late soft'] > 3 ? [] : [R(['YES', 'YOU SOFT'], { still: 'leg' })]), R(['YOU SOFT', 'YOU SMALL']), R(['YOU SOFT YOU SOUND']), R(['SOFT', 'WARM'])], 3).concat([[R('YOU SOFT')]]);
+  if (late && flesh(sem)) return nth(told('soft'), [
     R(['SOFT ~', 'YOU HARD'], { still: 'leg' }),
     R(['SOFT ~', 'ME SOFT'], { look: true }),
     R(['YES', 'YOU SOFT'], { soft: true, still: 'lift' }),
     R(['YOU SOFT', 'YOU SMALL']), R(['YOU SOFT YOU SOUND']), R(['SOFT', 'WARM'])], 3).concat([[R('SOFT ~')]]);
+  if (!late && flesh(sem) && sem.words.includes('SMALL') && sem.tense === 'now' && !sem.words.includes('BIG')) return [[R(['YOU SMALL', 'SOFT ~', 'YOU HARD'])], [no('YOU HARD')]]; // half of that was so
   if (late && w.soft && s({ who: st, p: 'HARD' })) return [[no('YOU SOFT'), R(['HARD ~', 'YOU SOFT'])]];
   if (s({ who: ['deep'], p: 'STRANGER' })) return [[no('ME KIN'), R(['ME KIN', 'YOU KIN']), R(['STRANGER ~', 'ME KIN'])], [no('ME SOUND', 'YOU SOUND'), R(['ME SOUND', 'YOU ~'])]];
   if (s({ who: w.winch === 'bell' ? st : [...st, 'bell'], p: ['SILENT'], tense: 'notyet' }) || s({ who: st, p: 'SOUND', neg: true, tense: 'notyet' }) || (sem.tense === 'notyet' && s({ who: null, p: 'SILENT' }))) {
@@ -309,6 +349,13 @@ function heart(sem, w, m) {
     if (late) return nth(k, [R(['^YOU GO ~', 'YOU SMALL']), R('^ME GO ~', { still: 'round' }), R('^KIN HOLD YOU ~', { still: 'lift' }), R([], { still: 'under' }), R(['^YOU GO', 'YOU SOUND'])]);
     return [[R(['^YOU GO ~', 'YOU ABOVE']), R(['^SMALL KIN GO ~', '^ME GO']), R(['GO ~', 'YOU SMALL'])], [R(['YOU GO ~', 'ME SOUND'])]];
   }
+  // it is a house: it neither comes nor goes. But it will always go and see.
+  if (sem.tense !== 'notyet' && sem.clauses.length === 1 && (s({ who: st, p: 'GO' }) || s({ who: st, p: 'COME' }))) {
+    const go = s({ who: st, p: 'GO' });
+    if (sem.tense === 'before') return go ? [[no('_YOU SOUND', 'YOU SOUND'), R(['_YOU GO ~', 'YOU SOUND'])]] : [[R(['_ME COME', '_YOU SOUND']), R(['_YOU COME ~', '_YOU SOUND'])]];
+    return go ? [[R(['YOU GO ~', 'YOU SOUND'], w.night < 6 ? { still: 'round' } : undefined), no('YOU SOUND')]] : [[R(['YOU COME ~', 'YOU ABOVE']), R(['ME COME', 'YOU SOUND'])], [R(['YOU COME ~', 'YOU SOUND'])]];
+  }
+  if (sem.tense === 'notyet' && s({ who: st, p: 'COME' })) return [[R(['^YOU COME ~', 'ME BELOW']), R(['^YOU COME ~', '^ME COME'])], [R(['^YOU COME ~', 'ME SOUND'])]];
   if (small && !late) return [[R('YOU SOUND', { visit: true }), R(['YOU SMALL KIN', 'YOU SOUND'], { visit: true })]];
   if (small) {
     const v = holds(sem, w), k = told('calf'); m.warmth += 2;
@@ -334,7 +381,7 @@ function heart(sem, w, m) {
     if (sem.clauses.some(c => c.subj.some(x => x.ref === 'deep') && c.preds.some(q => q.is?.mods.includes('SMALL')))) return [[no('ME BIG KIN'), R(['ME BIG', 'YOU SMALL KIN']), R(['_ME SMALL KIN', 'ME BIG KIN'])], [R('ME BIG')]];
     if (sem.clauses.some(c => c.subj.some(x => x.ref === 'station') && c.preds.some(q => q.is?.mods.includes('BIG')))) return [[R(['BIG ~', 'YOU SMALL KIN']), R(['YOU SMALL', '^YOU BIG KIN']), no('YOU SMALL KIN')], [R('YOU SMALL')]];
     m.warmth += 2;
-    return [[yes('KIN'), R(['YES', 'ME YOU KIN'], { depth: .12 }), R(['KIN KIN', 'YOU SOUND']), R(['YES', 'ME KIN', 'YOU KIN'], { depth: .12 })], [R(['YOU SOUND', 'ME SOUND'])]];
+    return [[yes('KIN'), R(['ME KIN YOU KIN'], { depth: .12 }), R(['KIN KIN', 'YOU SOUND']), R(['YES', 'ME KIN', 'YOU KIN'], { depth: .12 })], [R(['YOU SOUND', 'ME SOUND'])]];
   }
   if (late && !w.holding && sem.tense !== 'before' && (s({ who: ['deep', null], p: 'LETGO' }) || s({ who: st, p: 'LETGO' }))) return nth(told('letgo'), [
     no('^ME HOLD YOU'),
@@ -361,7 +408,7 @@ function dunno(ref, tense, w, told = []) {
   const f = p => facts(ref, p, w), out = [];
   if (ref === 'kin') return [[R(['KIN GO', '_KIN SOUND']), R('KIN SOUND ~', { call: true, after: true }), R(['_KIN COME', '_KIN GO'])], [R('KIN ~')]];
   if (tense === 'notyet') out.push([...f('now').slice(0, 2).map(t => R(t)), ...f('before').slice(0, 2).map(t => R(t))]);
-  if (tense === 'before') out.push([...f('before').slice(0, 3).map(t => R(t)), R(['_ME BELOW', '_ME SOUND'])]);
+  if (tense === 'before') out.push([...f('before').slice(0, 3).map(t => R(t)), ...(ref === 'deep' ? [R(['_ME BELOW', '_ME SOUND'])] : [])]);
   if (tense === 'now') out.push([...f('now').slice(0, 3).map(t => R(t)), ...(w.depth > .15 && !w.holding && ['moon', 'light', 'above'].includes(ref) ? f('before').slice(0, 2).map(t => R(t, { depth: .1 })) : f('before').slice(0, 2).map(t => R(t)))]);
   return [...out, told.slice(0, 2).map(t => R([t + ' ~', 'YOU ~'])), [R('YOU ~')]];
 }
@@ -398,12 +445,13 @@ function answerOpen(sem, w, m) {
   if (aimed) return aimed;
   if (c.preds.length) {
     if (!c.subj.length) {
-      const p = c.preds[0].p, who = ['deep', 'station', 'ship', 'storm', 'moon', 'lamp', 'seal', 'kin', 'food', 'bell', 'calf', 'below', 'above'];
+      if (['COME', 'GO', 'HOLD', 'LETGO'].includes(c.preds[0].p) && !c.preds[0].neg && sem.tense !== 'before') return obey(c.preds[0], { ...sem, open: false }, w, m); // asked of it, politely
+      const p = c.preds[0].p, place = ['BELOW', 'ABOVE'].includes(p) && facts(p.toLowerCase(), sem.tense, w).map(t => R(t)), who = ['deep', 'station', 'ship', 'storm', 'moon', 'lamp', 'seal', 'kin', 'food', 'bell', 'calf', 'below', 'above'];
       const line1 = who.filter(r => truth(r, p, sem.tense, w) === true && !(r === 'calf' && w.night < 6))
         .flatMap(r => NAMES[r].filter(n => !n.split(' ').includes(p)).map(n => `${T}${n} ${p}`));
       const strong = line1.slice(0, 4).map(t => R(t));
       const opp = mirror(p) && who.filter(r => truth(r, mirror(p), sem.tense, w) === true && r !== 'calf').map(r => R(['NO', `${T}${NAMES[r][0]} ${mirror(p)}`]));
-      return [strong, opp, [R([`${p} ~`, `YOU ${p} ~`]), R([`${p} ~`, 'ME SOUND'])]];
+      return place ? [[...strong.slice(0, 2), ...place], opp] : [strong, opp, [R([`${p} ~`, `YOU ${p} ~`]), R([`${p} ~`, 'ME SOUND'])]];
     }
     const v = holds(sem, w), ref = c.subj[0].ref, q = (v === false && c.preds.find(k => truth(c.subj[0].ref, k.p, sem.tense, w) === !!k.neg)) || c.preds[0], N = NAMES[ref] || ['YOU'];
     if (ref === 'station' && q.p === 'STRANGER' ) { m.told.stranger = (Number(m.told.stranger) || 0) + 1; return [[R('YOU KIN'), R(['STRANGER ~', 'YOU KIN'])], [R(['YOU ~']), R('YOU SOUND')]]; }
@@ -411,6 +459,7 @@ function answerOpen(sem, w, m) {
       ? [[R([`^SMALL KIN ${q.p} ~`, '^YOU ~']), R(['^YOU ~', 'YOU SOUND'])]] : q.p === 'SOUND' && !q.neg ? [[R(['^YOU SOUND', '^ME SOUND']), yes('^YOU SOUND')], [R(['^YOU ~'])]] : [[R(['NO NO', '^YOU SOUND']), no('^YOU SOUND', '^ME SOUND')], [R(['^YOU SOUND'])]];
     if (ref === 'deep' && ['COME', 'GO', 'HOLD', 'LETGO'].includes(q.p) && sem.tense !== 'before') return obey(q, { ...sem, open: false }, w, m);
     if (ref === 'station' && c.subj[0].head === 'KIN' && sem.tense === 'before' && q.p === 'WARM' && w.night >= 6) { m.grave = w.night; m.hush = true; return [[yes('_SMALL KIN COLD')], [R('_SMALL KIN COLD')]]; }
+    if (ref === 'ship' && w.night >= 5 && !w.ship && !q.neg && ['COLD', 'WARM'].includes(q.p)) return [[R(['_HARD STRANGER ABOVE', '_ME COLD']), R(['HARD STRANGER GO', 'WARM'])]]; // whether it is one to be afraid of
     if (ref === 'calf' && w.night < 6) return [[R('YOU SOUND', { visit: true }), R(['YOU SMALL KIN', 'YOU SOUND'], { visit: true })]];
     if (ref === 'calf') {
       m.grave = w.night; m.hush = true;
@@ -419,7 +468,8 @@ function answerOpen(sem, w, m) {
       return [[R(['_SMALL KIN SOUND', '_SMALL KIN SILENT']), R(['SMALL KIN BELOW', 'COLD'])], [R('YOU ~')]];
     }
     const told = N.filter(n => !n.split(' ').includes(q.p)).map(n => `${T}${n}${q.neg ? ' NO' : ''} ${q.p}`);
-    if (v === true) return [told.flatMap(t => [yes(t), R(['YES', 'YES'])]), told.map(t => R(t)), facts(ref, sem.tense, w).map(t => R(t))];
+    if (v === false && q.is?.mods.some(k => ['BIG', 'SMALL'].includes(k)) && ['deep', 'station'].includes(ref)) return [[ref === 'deep' ? no('ME BIG KIN') : no('YOU SMALL KIN')], [ref === 'deep' ? no('ME BIG') : no('YOU SMALL')]];
+    if (v === true) return [told.map(t => yes(t)), [yes('YES')], told.map(t => R(t)), facts(ref, sem.tense, w).map(t => R(t))];
     if (v === false) {
       const other = mirror(q.p), t2 = N.filter(() => truth(ref, other, sem.tense, w) === true).map(n => `${T}${n} ${other}`);
       const then = sem.tense === 'before' ? [] : N.filter(n => !n.split(' ').includes(q.p) && truth(ref, q.p, 'before', w) === true && !w[ref]).map(n => no(`_${n} ${q.p}`));
@@ -428,7 +478,7 @@ function answerOpen(sem, w, m) {
     return dunno(ref, sem.tense, w, told);
   }
   const s = c.subj[0], ref = s.ref;
-  if (c.subj.length > 1) return [[R('ME YOU KIN'), R(['ME SOUND YOU SOUND']), R(['ME BELOW', 'YOU ABOVE'])], [R('ME SOUND')]];
+  if (c.subj.length > 1) return [[R('ME KIN YOU KIN'), R(['ME SOUND YOU SOUND']), R(['ME BELOW', 'YOU ABOVE'])], [R('ME SOUND')]];
   if (ref === 'calf' && sem.tense === 'before') return [w.night >= 6 && [R(['_SMALL KIN SOUND', '_SMALL KIN SILENT']), R(['_ME HOLD SMALL KIN'])], [R('_SMALL KIN SOUND')], [R('YOU SOUND')]].filter(Boolean);
   if (ref === 'station' && sem.tense === 'before') return [KNOWS.before.station(w), [R('_YOU SOUND')], [R('YOU SOUND')]];
   if (ref === 'station' && sem.tense === 'notyet') return w.night >= 7 ? [[R(['^SMALL KIN ~', '^SOUND ~']), R('^YOU ~')]] : [[R('^YOU SOUND'), R(['^YOU SOUND', '^ME COME'])], [R('^YOU ~')]];
@@ -467,8 +517,9 @@ function judge(sem, w, m) {
   if (!q && !c.denied && sem.tense === 'now' && sem.clauses.length === 1 && c.subj.length === 1 && ['station', 'kin'].includes(ref) && c.subj[0].head === 'KIN' && knowsKin(w))
     return ref === 'station' ? [[yes('SMALL KIN SOUND'), R(['SMALL KIN', 'YOU SMALL KIN']), yes('YOU SMALL KIN')]] : [[R(['KIN ~', 'KIN GO']), R(['KIN GO', '_KIN SOUND'])], [R('KIN ~')]];
   const own = q && !q.is ? N.filter(n => !n.split(' ').includes(q.p)).map(n => `${T}${n}${q.neg ? ' NO' : ''} ${q.p}`) : N.map(n => `${T}${n}`);
+  if (!q && !c.denied && sem.tense === 'notyet' && sem.clauses.length === 1 && !c.subj[0]?.place) return ref === 'kin' ? [[R('^KIN COME ~', { call: true, after: true })]] : ref === 'deep' ? [[R('^ME SOUND'), R('^ME COME'), R(['^ME COME', '^ME SOUND'])]] : ref === 'station' ? [[R(['^YOU SOUND', '^ME SOUND']), R(['^ME COME', '^YOU SOUND'])]] : [[R(`^${N?.[0] || c.subj[0].head} COME ~`)], [R(`^${c.subj[0].head} ~`)]];
   if (v === true) {
-    if (sem.clauses.length > 1) return [[yes('ME YOU KIN'), yes('ME SOUND YOU SOUND'), yes('YOU SOUND')], [R(['YOU SOUND'])]];
+    if (sem.clauses.length > 1) return [[...sem.clauses.filter(k => k.preds.length && !k.preds[0].is && k.subj.length === 1).slice(0, 2).map(k => yes(`${T}${NAMES[k.subj[0].ref]?.[0] || k.subj[0].head}${k.preds[0].neg ? ' NO' : ''} ${k.preds[0].p}`))], [yes('ME SOUND YOU SOUND'), yes('YOU SOUND')], [R(['YOU SOUND'])]];
     const known = [KNOWS[sem.tense][ref]].flatMap(f => (f && ref !== 'deep' && ref !== 'station' ? f(w).filter(Boolean).map(c => ({ ...c, say: ['YES', ...c.say] })) : []));
     return [[...known, ...own.map(t => yes(t)), ...about.slice(0, 2).map(t => R(!own[0] || own[0] === t ? [t] : [own[0], t]))], own.map(t => R(t)), about.slice(0, 4).map(t => yes(t)), about.map(t => R(t))];
   }
@@ -489,9 +540,11 @@ function judge(sem, w, m) {
   if (sem.tense === 'notyet') {
     if (ref === 'station') return [[...own.slice(0, 1).map(t => R([t + ' ~', 'YOU SOUND'])), R(['^YOU SOUND', '^ME SOUND']), R(['^ME COME', '^YOU SOUND'])], [R('^YOU SOUND')]];
     if (ref !== 'deep' && q) { const k = ref + ':' + q.p; if (!m.promised.some(p => p.k === k)) m.promised.push({ k, ref, p: q.p, night: w.night }); }
-    return [[...own.map(t => R([t, 'YES'])), ...own.map(t => R(t)), ...own.slice(0, 1).map(t => R(['YES', t, t]))], [R(['^ME SOUND'])]];
+    // things that can turn up, or go: it takes your word for those. The rest it asks about.
+    const apt = q && ['ship', 'seal', 'storm', 'cold', 'food', 'kin', 'light', 'lamp', 'moon', 'bell'].includes(ref) && ['COME', 'GO', 'ABOVE', 'BELOW', 'SOUND', 'SILENT', 'BIG', 'SMALL'].includes(q.p);
+    return [apt ? [...own.map(t => R([t, 'YES'])), ...own.map(t => R(['YES', t]))] : own.map(t => R([t + ' ~', 'ME SOUND'])), [R(['^ME SOUND'])]];
   }
-  if (sem.tense === 'before') return [[...facts(ref, 'before', w).slice(0, 2).map(t => R(t)), R(['_ME BELOW', '_ME SOUND']), R(['_ME BELOW', '_YOU SOUND'])], [R('_ME SOUND')]];
+  if (sem.tense === 'before') return [[...facts(ref, 'before', w).slice(0, 2).map(t => R(t)), ...(ref === 'deep' ? [R(['_ME BELOW', '_ME SOUND'])] : ref === 'station' && !q ? [R(['_ME BELOW', '_YOU SOUND'])] : [])], ...(ref === 'deep' || !q ? [[R('_ME SOUND')]] : [])];
   const look = ['ship', 'seal', 'kin', 'food', 'moon', 'light'].includes(ref) && w.depth > .15 && !w.holding ? { depth: .1 } : undefined;
   return [[...about.slice(0, 3).map(t => R(t, look)), ...own.slice(0, 1).map(t => R([t + ' ~', ref === 'station' ? 'YOU SOUND' : 'ME SOUND'], look))], [R('YOU ~')]];
 }
@@ -509,7 +562,7 @@ function followUp(w, m, rand, said = []) {
     add(w.storm, 'BIG COLD ABOVE', 'YOU COLD ~'); add(!w.storm && w.night >= 5, 'YOU WARM ~', '_BIG COLD ABOVE');
     add(w.night === 3, '_BIG HARD STRANGER ABOVE'); add(w.night >= 4 && !!w.past.kin, '_KIN COME'); add(w.night >= 4, 'SMALL KIN SOUND');
   }
-  const fresh = near.filter(c => !m.strays.includes(c.say[0]) && !words(c.say[0]).every(x => said.includes(x))); // it does not bring the same thing up twice in a night
+  const fresh = near.filter(c => !(m.told.stranger && c.say[0] === 'SMALL KIN SOUND') && !m.strays.includes(c.say[0]) && !words(c.say[0]).every(x => said.includes(x))); // it does not bring the same thing up twice in a night
   if (!fresh.length) return null;
   const f = speak(m, [fresh], rand, w);
   if (f) m.strays.push(f.say[0]);
@@ -518,12 +571,35 @@ function followUp(w, m, rand, said = []) {
 
 const mark = ws => ws.includes('SMALL') && ws.includes('BELOW') && ws.length <= 3 && ws.every(x => ['SMALL', 'BELOW', 'HARD', 'SOFT'].includes(x));
 
+// An answer has to be about what was sent. Something true about something else is worse than nothing to a person who is
+// trying to work out what they said. Rules may offer what they like; what is not to the point waits until last.
+const NEAR = { COME: ['GO', 'ABOVE'], GO: ['COME', 'BELOW'], ABOVE: ['BELOW', 'COME'], BELOW: ['ABOVE', 'GO'], HOLD: ['LETGO'], LETGO: ['HOLD'] };
+function points(sem) {
+  const own = x => !['ME', 'YOU', 'YES', 'NO'].includes(x), preds = sem.clauses.flatMap(c => c.preds.flatMap(q => [q.p, ...(q.is?.mods || []), ...(q.obj ? [q.obj.head] : [])])).filter(own);
+  return preds.length ? preds : sem.clauses.flatMap(c => c.subj.flatMap(x => [x.place, x.head, ...x.mods])).filter(x => x && own(x));
+}
+export function toThePoint(say, sem) {
+  const ps = points(sem); if (!ps.length || !say.length) return true;
+  const said = say.filter(t => !['YES', 'NO'].includes(t)); if (!said.length || said.every(t => words(t).every(x => x === 'YES' || x === 'NO'))) return true;
+  const got = new Set(said.flatMap(words)), heads = sem.clauses.flatMap(c => c.subj.filter(x => ['kin', 'ship', 'seal', 'storm'].includes(x.ref)).map(x => x.head));
+  return ps.some(p => got.has(p) || got.has(mirror(p)) || NEAR[p]?.some(x => got.has(x))) || (got.has('GO') && heads.some(h => got.has(h))); // of those who are not here, that they are not here
+}
+function pointed(groups, sentence, sem, w) {
+  const T = TICK[sem.tense], back = T + sentence.words.map(x => ({ ME: 'YOU', YOU: 'ME' })[x] || x).join(' ') + ' ~', v = sem.open ? null : holds(sem, w), ps = points(sem);
+  const who = ['deep', 'station', 'below', 'above', 'storm', 'moon', 'light', 'ship', 'seal', 'kin', 'food', 'bell', 'lamp'];
+  const of = p => who.filter(r => truth(r, p, sem.tense, w) === true).flatMap(r => NAMES[r].filter(n => !n.split(' ').includes(p) && !n.split(' ').includes(mirror(p))).slice(0, 1).map(n => `${T}${n} ${p}`)).slice(0, 3);
+  const p = ps[0], about = p ? [...of(p), ...(NAMES[p.toLowerCase()] ? facts(p.toLowerCase(), sem.tense, w).slice(0, 2) : [])] : [], other = p ? of(mirror(p)) : [];
+  const fill = !p ? [] : v === false ? [other.map(t => no(t)), about.map(t => no(t)), [no(back)]] : sem.open ? [about.map(t => R(t)), other.map(t => no(t)), [R([back, 'YOU ~'])]] : [[R([back, 'YOU ~']), ...about.slice(0, 2).map(t => R([back, t]))], [R(back)]];
+  const curt = c => [].concat(c.say || c).every(t => t === 'NO' || t === 'YES'); // yes or no, with nothing to go with it, only if there is nothing to go with it
+  return [...groups.map(g => g.filter(c => c && !curt(c) && (c.effect?.visit || toThePoint([].concat(c.say || c), sem)))), ...fill, ...groups];
+}
+
 // w is read, m is changed. Returns { songs: [sentence], effects: [{...}] }.
 // `brief` is for when somebody is still waiting for the answer to something else: it does not start a new subject.
 export function respond(w, m, sentence, rand, { brief = false } = {}) {
   let sem = parse(sentence, 'station');
   const asked = m.asked && parse(m.asked, 'deep');
-  const songs = [], effects = [];
+  const songs = [], effects = []; let aside = 0; // how many of the songs at the end are about something else
   const put = c => { if (!c) return false; songs.push(...c.say.map(line)); if (c.effect) effects.push(c.effect); m.recent.push(c.say.join('/') || '-'); if (m.recent.length > 24) m.recent.shift(); return true; };
   m.turns++;
   for (const x of sentence.words) if (!m.vocab.includes(x)) m.vocab.push(x);
@@ -548,13 +624,16 @@ export function respond(w, m, sentence, rand, { brief = false } = {}) {
       // yes or no to what it asked: the same as saying the thing itself
       const a = { ...asked, open: false, particle: null, clauses: asked.clauses.map(c => ({ ...c, preds: c.preds.map(q => ({ ...q, neg: sem.particle === 'NO' ? !q.neg : q.neg })) })) };
       groups = [...(heart(a, w, m) || []), ...weigh(a, w, m)];
-    } else if (sem.open) groups = [[R([`${sem.particle} ~`, 'YOU ~']), yes('YOU SOUND'), yes('ME SOUND')]];
+    } else if (sem.open) groups = sem.particle === 'NO' ? [[R(['NO ~', 'YOU ~']), R(['NO NO']), R(['NO ~', 'YES'])]] : [[R(['YES', 'YES']), yes('YOU SOUND'), yes('ME SOUND')]];
     else groups = sem.particle === 'YES' ? [[yes('YOU SOUND'), yes('ME SOUND'), R(['YES', 'YES']), R(['YES', 'YOU ~'])]] : [[R(['NO ~', 'YOU ~']), R(['NO ~', 'YOU SOUND']), R(['YOU ~', 'ME SOUND'])]];
   } else {
     sem = complete(sem, asked);
     const o = orders(sem);
-    groups = (sem.particle === 'NO' && !sem.open && sem.clauses[0].preds.length && !denies(sem) && w.night < 6 ? null : heart(sem, w, m)) || (o && obey(o, sem, w, m)) || (sem.open ? answerOpen(sem, w, m) : weigh(sem, w, m));
-    if (!sem.open) groups = groups.concat(weigh(sem, w, m));
+    const plain = () => pointed((sem.open ? answerOpen(sem, w, m) : weigh(sem, w, m)).filter(Boolean), sentence, sem, w), before = { ...m.told };
+    groups = (sem.particle === 'NO' && !sem.open && sem.clauses[0].preds.length && !denies(sem) && w.night < 6 ? null : heart(sem, w, m)) || (o && obey(o, sem, w, m));
+    groups = groups ? (sem.open ? groups : groups.concat(plain())) : plain();
+    // what it has been told, and in what words: it may want to say them back
+    if (!sem.open) for (const k of ['stranger', 'soft', 'silent', 'go']) if (m.told[k] !== before[k]) (m.sent ??= {})[k] = key(sentence);
   }
   const last = [[R('YOU SOUND'), R('ME SOUND'), R(['ME SOUND', 'YOU ~'])]];
   const got = speak(m, groups.filter(g => g && g.length), rand, w) || speak(m, w.hum > 0 ? last : [[R('YOU ~'), R('ME SOUND')]], rand, w) || R(sentence.words[0] + ' ~');
@@ -565,14 +644,14 @@ export function respond(w, m, sentence, rand, { brief = false } = {}) {
   else if (due && !moved && !m.hush && !(w.holding && due !== 'HOLD') && !(sem.ok && orders(sem))) {
     const up = due === 'COME' || due === 'ABOVE';
     put(speak(m, [[R('ME ' + due, due === 'HOLD' ? { cable: true } : { depth: up ? Math.max(.08, w.depth - .3) : Math.min(.8, w.depth + .3) })]], rand, w));
-  } else if (songs.length < 3 && !songs.at(-1).open && !sem.open && !m.hush && m.turns - (m.strayed ?? -9) > 2 && rand() < .35) {
+  } else if (songs.length < 3 && !songs.at(-1).open && !sem.open && !m.hush && !(w.night >= 6 && (sentence.words.length > 3 || sentence.words.some(x => ['STRANGER', 'SILENT', 'SOFT', 'LETGO'].includes(x)))) && m.turns - (m.strayed ?? -9) > 2 && rand() < .35) {
     // now and then, a new subject; never hard on the heels of a question, or of anything that matters
     const w2 = { ...w, ...(effects.at(-1)?.depth ? { depth: effects.at(-1).depth } : {}) };
     const f = followUp(w2, m, rand, [...songs, sentence].flatMap(s => s.words));
-    if (f && !songs.some(s => key(s) === f.say[0])) { put(f); m.strayed = m.turns; }
+    if (f && !songs.some(s => key(s) === f.say[0])) { put(f); aside = f.say.length; m.strayed = m.turns; }
   }
   m.asked = songs.at(-1).open ? songs.at(-1) : null;
-  return { songs, effects };
+  return { songs, effects, aside };
 }
 
 // What it says when something happens in the water that nobody sang about.

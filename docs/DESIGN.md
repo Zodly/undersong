@@ -45,7 +45,8 @@ the hum gauge, and the singer's reaction to whatever the player sings.
 
 Night 7: the final sentence is composed freely. Endings, chosen from what is actually sung (grammar-aware, not keyword):
 the kind lie, the plain truth (silent), the leaving (grown, going far), the confession (stranger; opens the last secret), let go / hold, the invitation,
-and saying nothing until 06:00. Each gets its reply in the song, then a short written epilogue. None is marked best.
+and saying nothing until 06:00. Each gets its reply in the song, then up to three more things may be sung before six (a plain truth or a confession
+can still turn the kind lie or the leaving), then a short written epilogue. None is marked best.
 
 ## 4. Play
 One screen, a desk at night. **Top:** the window and sea. **Middle:** the strip recorder, paper moving, a pen drawing the song live; it is the
@@ -86,7 +87,7 @@ game.view()                // everything the UI may show the player now (and not
 // events (in order; UI plays them one after another)
 {type:'song', from:'deep'|'you'|'tape', sentence, id}
 {type:'text', who:'anders'|'tove'|'log'|'you'|'narration', text}
-{type:'scene', set:{ weather, ship, moon, ice, lampDepth, hum:0..1, dawn:0..1, ... }}   // partial, merged into view().scene
+{type:'scene', set:{ weather, ship, moon, moonLow:0..1, aurora:0..1, ice, lampDepth, hum:0..1, dawn:0..1, ... }}   // partial, merged into view().scene
 {type:'sounder', echoes:[{id, kind:'singer'|'shoal'|'ship'|'still'|'winch', depth:0..1, x:0..1, size:0..1}]}  // UI labels none of them
 {type:'beat', id, night, title} {type:'nightEnd', night} {type:'newShape', shape} {type:'ending', id, epilogue} {type:'prompt', kind:'reply'|'act'|'advance'}
 // view()

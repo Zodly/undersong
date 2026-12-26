@@ -27,10 +27,11 @@
   <p id="rate"></p>
 </main>
 <script type="module">
-// Serve the project folder and open /tools/scene-demo.html. For pictures: ?state=storm&w=1280&h=360&t=6 (settles, runs t seconds, stops,
-// sets window.ready). &flat=1 forces the plain 2D painter, &still=1 reduced motion.
+// Serve the project folder and open /tools/scene-demo.html. For pictures: ?state=storm&w=1280&h=360&t=6 (settles, runs t/2 seconds, stops,
+// sets window.ready). &then={"surfaced":1}&u=4 then changes something and runs on.
+// &flat=1 forces the plain 2D painter, &still=1 reduced motion.
 import { createScene } from '../src/ui/scene.js';
-const base = { view: 'window', glass: 1, weather: 'clear', moon: 0, ice: 0, ship: null, lampDepth: null, hum: 1, dawn: 0, swell: .2, surfaced: 0 };
+const base = { view: 'window', glass: 1, weather: 'clear', moon: 0, ice: 0, ship: null, lampDepth: null, hum: 1, dawn: 0, swell: .2, surfaced: 0, aurora: 0, moonLow: 0 };
 export const STATES = {
   'Relief':         { moon: 1, swell: .12 },
   'Lamp':           { weather: 'cloud', moon: .75, swell: .25, lampDepth: .25 },
@@ -42,6 +43,8 @@ export const STATES = {
   'First light':    { moon: .25, ice: .35, swell: .1, dawn: .45 },
   'Dawn':           { moon: .15, ice: .35, swell: .1, dawn: 1 },
   'The back':       { moon: 1, swell: .1, surfaced: 1 },
+  'Green band':     { moon: .7, swell: .13, aurora: 1 },
+  'Low moon':       { moon: .6, swell: .13, ice: .25, moonLow: 1 },
   'Fog':            { weather: 'fog', moon: .4, swell: .1 },
   'Outside':        { view: 'outside', moon: .9, swell: .13, glass: 0 },
   'Alongside':      { view: 'outside', moon: .9, swell: .13, glass: 0, surfaced: 1 },
@@ -57,7 +60,8 @@ if (q.has('state')) {
   const key = Object.keys(STATES).find(k => k.toLowerCase() === q.get('state').toLowerCase());
   now = { ...base, ...STATES[key], ...JSON.parse(q.get('set') || '{}') };
   scene.set(now, { instant: true });
-  const t = +(q.get('t') || 3); for (let i = 0; i < t * 5; i++) scene.frame(.1);
+  const run = t => { for (let i = 0; i < t * 10; i++) scene.frame(.1); }; run(+(q.get('t') || 3) / 2);
+  if (q.has('then')) { scene.set(JSON.parse(q.get('then'))); run(+(q.get('u') || 3)); }
   if (q.has('live')) loop(); else requestAnimationFrame(() => { scene.set({}); scene.frame(.016); window.ready = true; });
 } else { controls(); show(now); loop(); }
 
@@ -71,7 +75,7 @@ function controls() {
   for (const [name, s] of Object.entries(STATES)) { const b = document.createElement('button'); b.textContent = name; b.setAttribute('aria-pressed', name === 'Relief'); b.onclick = () => { for (const o of $('nights').children) o.setAttribute('aria-pressed', o === b); show({ ...base, ...s }); }; $('nights').append(b); }
   for (const [n, w, h] of [['Full', '100%', 720], ['Window', '', 360], ['Print', '960px', 640], ['Square', '620px', 620], ['Strip', '100%', 260]]) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { canvas.style.width = w; canvas.style.height = h + 'px'; scene.resize(); }; $('shapes').append(b); }
   const sel = document.createElement('label'); sel.innerHTML = '<span>Weather</span><select data-k="weather">' + ['clear', 'cloud', 'snow', 'storm', 'fog'].map(v => `<option>${v}</option>`).join('') + '</select>'; sel.lastChild.onchange = e => show({ weather: e.target.value }); $('dials').append(sel);
-  for (const [k, n, lo] of [['moon', 'Moon', 0], ['ice', 'Ice', 0], ['swell', 'Swell', 0], ['hum', 'Power', 0], ['dawn', 'Dawn', 0], ['ship', 'Freighter', -.02], ['lampDepth', 'Lamp', -.02], ['surfaced', 'The back', 0], ['glass', 'Reflection', 0]]) {
+  for (const [k, n, lo] of [['moon', 'Moon', 0], ['ice', 'Ice', 0], ['swell', 'Swell', 0], ['hum', 'Power', 0], ['dawn', 'Dawn', 0], ['ship', 'Freighter', -.02], ['lampDepth', 'Lamp', -.02], ['surfaced', 'The back', 0], ['aurora', 'Green band', 0], ['moonLow', 'Moon low', 0], ['glass', 'Reflection', 0]]) {
     const l = document.createElement('label'); l.innerHTML = `<span>${n}</span><input type="range" min="${lo}" max="1" step=".01" data-k="${k}"><output></output>`;
     l.children[1].oninput = e => { const v = +e.target.value; show({ [k]: v < 0 ? null : k === 'ship' ? { x: v } : v }); }; $('dials').append(l);
   }

@@ -64,7 +64,7 @@ export function createHarness(game) {
     if (p.kind === 'advance') return '\n[next] to go on.';
     const can = [v.canSing ? `sing <shape numbers> [low|middle|high] [?]` : '', p.want === 'restart' ? 'restart' : '', p.want === 'tear' ? 'tear <n>' : '',
       v.winch.available ? `winch ${[...v.winch.items.filter(i => i !== v.winch.item), ...(v.winch.item ? ['up'] : [])].join('|')}` : '', v.winch.available && v.winch.item === 'lamp' ? `lamp ${v.winch.lampOn ? 'off' : 'on'}` : '',
-      `wait (${p.wait.toLowerCase()})`, v.hintsLeft ? `wire (ask Anders; he has ${v.hintsLeft} more to say about this)` : ''].filter(Boolean);
+      `wait (${p.wait.toLowerCase()})`, v.hintsLeft ? `wire (ask Anders; he has ${['', 'one more thing', 'two more things', 'three more things'][v.hintsLeft]} to say about what is wanted now)` : ''].filter(Boolean);
     return `\n${v.clock}. ${p.note}\nYou can: ${can.join(', ')}. Also: look <n>, ${v.canTurn ? 'turn <n>, ' : ''}gloss <n> <words>, notebook, history, desk, log, help.`;
   }
 
@@ -137,7 +137,7 @@ ${v.winch.items.length ? `  winch ${v.winch.items.join('|')}|up     put somethin
         if (item === v.winch.item && v.winch.available) return idle(item ? 'It is already down there.' : 'The winch is wound in already.'); return (v.winch.available && (item === null || v.winch.items.includes(item)) && act({ type: 'winch', item })) || idle('The winch cannot do that just now.'); }
       case 'lamp': return (['on', 'off'].includes(args[0]) && act({ type: 'lamp', on: args[0] === 'on' })) || idle('The switch does nothing just now. The lamp has to be down on the winch, and the switch is either on or off.');
       case 'restart': return act({ type: 'restartGenerator' }) || idle('The generator does not need you.');
-      case 'wire': case 'hint': return act({ type: 'hint' }) || idle('Anders has nothing to add just now.');
+      case 'wire': case 'hint': return act({ type: 'hint' }) || idle(v.prompt.kind === 'advance' ? 'Anders is still busy with the last thing. There is more to come first.' : 'Anders has said all he has to say about this.');
       case 'wait': return act({ type: 'wait' }) || idle('Use next to go on.');
       case 'log': return v.logPages.length ? v.logPages.map(p => `[${p.title}]\n${wrap(p.lines.join('\n'), '    ')}${(p.shapes || []).map(s => `\n    (drawn beside it:  ${s.words.map(mark).join('  ')}   and in her writing: "${s.note}")`).join('')}`).join('\n\n') : 'No pages yet.';
       default: return idle(`There is no "${cmd}" on this desk. Type help.`);

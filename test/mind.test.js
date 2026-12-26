@@ -39,7 +39,7 @@ test('every grammatical sentence gets a valid reply, true in the world, mostly n
     assert.ok(a.songs.length >= 1 && a.songs.length <= 6, key(s)); for (const x of a.songs) assert.ok(validSentence(x) && grammatical(x), key(x));
     if (!grammatical(s)) continue;
     total++; const k = a.songs.map(key).join('/'); lines.add(k); if (['YOU SOUND', 'ME SOUND', 'ME SOUND/YOU ~'].includes(k)) stock++;
-    const after = { ...w }; for (const e of a.effects) { if (e.depth !== undefined) after.depth = e.depth; if (e.cable !== undefined) after.holding = e.cable; if (e.shoal) after.shoal = true; }
+    const after = { ...w }; for (const e of a.effects) { if (e.depth !== undefined) after.depth = e.depth; if (e.cable !== undefined) after.holding = e.cable; if (e.shoal) after.shoal = true; if (e.soft) after.soft = true; }
     for (const x of a.songs) { const q = mindParse(key(x)); if (!x.open && x.register === 'mid' && !q.bare && !['HOLD', 'BELOW', 'ABOVE'].some(p => x.words.includes(p)) && holds(q, after) === false) (lies[key(x)] ??= []).push(key(s)); }
   }
   assert.deepEqual(lies, {}); assert.ok(stock / total < .06, `stock ${stock}/${total}`); assert.ok(lines.size > 700, `${lines.size} different replies`);

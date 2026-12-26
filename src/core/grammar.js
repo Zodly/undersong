@@ -43,7 +43,7 @@ function* nps(t, i) {
     const w = t[k].w;
     if (w in HEAD && !clash([...mods.map(m => m.w), w])) {
       const base = { head: w, mods: mods.map(m => m.w), place: null, more: Math.max(t[k].more, ...mods.map(m => m.more)) };
-      yield { np: base, end: k + 1, cost: cost + HEAD[w] + (mods.length && PRON.has(w) ? .8 : 0) };
+      yield { np: base, end: k + 1, cost: cost + HEAD[w] + (PRON.has(w) ? .8 * mods.length : 0) };
       const n = t[k + 1];
       if (n && PLACE.has(n.w) && !PLACE.has(w) && !PRON.has(w)) yield { np: { ...base, place: n.w }, end: k + 2, cost: cost + HEAD[w] + .1 };
     }
@@ -116,6 +116,9 @@ function settle(c) {
   const one = c.subj.length === 1 ? c.subj[0] : null, [a, b] = c.preds;
   // "stranger, me": it is I who am the stranger
   if (one && c.preds.length === 1 && PRON.has(a.p) && !PRON.has(one.head) && !a.obj) return [{ subj: [thing(a.p)], preds: [being(one, a.neg)] }];
+  // "I, soft stranger, go": one of us, and what one is, and not two who are going
+  const who = c.subj.length === 2 && c.subj.find(x => PRON.has(x.head)), what = who && c.subj.find(x => x !== who);
+  if (what && what.head === 'STRANGER' && !what.place && !what.mods.some(x => x === 'HARD' || x === 'BIG')) return settle({ subj: [who], preds: [being(what, false), ...c.preds] });
   // "I, no, your kin" and "your kin, not I"
   if (one && c.preds.length === 2 && PRON.has(one.head)) {
     if (a.neg && PRON.has(a.p) && b.p === 'KIN' && !b.neg) return [{ subj: [one], preds: [{ ...b, neg: true }] }];
@@ -213,6 +216,10 @@ export function denies(m) {
   if (i < 0 || !w.includes('KIN') || !w.every(x => ['NO', 'ME', 'SMALL', 'KIN', 'ABOVE', 'HARD'].includes(x))) return false;
   return w.filter(x => x === 'NO').length % 2 === 1 && (w.includes('ME') || w.includes('SMALL') || w.join(' ') === 'NO KIN' || w.join(' ') === 'KIN NO');
 }
+// "A stranger sings." "Stranger above." With nobody else about, that is the one at the keys.
+export const outsider = m => m.ok && !m.open && m.tense !== 'before' && m.clauses.length === 1 && m.clauses[0].subj.length === 1
+  && (x => x.head === 'STRANGER' && x.place !== 'BELOW' && !x.mods.some(k => ['HARD', 'BIG'].includes(k)))(m.clauses[0].subj[0])
+  && (m.clauses[0].preds.length ? m.clauses[0].preds.every(q => !q.neg && (['SOUND', 'ABOVE', 'HOLD'].includes(q.p) || (q.p === 'GO' && m.clauses[0].subj[0].mods.includes('SOFT')) || (q.p === 'HARD' && m.clauses[0].preds.some(x => x.p === 'HOLD')))) : m.clauses[0].subj[0].place === 'ABOVE');
 // The describing words used of a thing count as said of it: "SMALL KIN SOUND" says small.
 export const uses = (m, w) => m.words.includes(w);
 

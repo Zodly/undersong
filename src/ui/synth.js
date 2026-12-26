@@ -1014,7 +1014,8 @@ export function createSynth() {
           if (frame) cancelAnimationFrame(frame);
           clearTimeout(timer);
           if (current === job) current = null;
-          if (!completed && handle) keepTail ? handle.stop() : engine.stopSong();
+          if (completed && handle && !live()) handle.stop();   // the sound was held up on the way: it must not come out later
+          else if (!completed && handle) keepTail ? handle.stop() : engine.stopSong();
           resolve(completed);
         },
       };
